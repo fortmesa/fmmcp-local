@@ -160,24 +160,51 @@ export async function connectGateway(gatewayUrl: URL, bearerToken: string, clien
   return client;
 }
 
-/** Filter a grc_scopes list result down to the authorized scope set. */
-function filterScopesResult(result: CallToolResult, lock: ScopeLock, log: (message: string) => void): CallToolResult {
+/**
+ * Filter a grc_scopes list result down to the authorized scope set. fmmcp-gw 0.7.2+ answers
+ * `{ items, pagination }` (older gateways a bare array); both are filtered, and the envelope's
+ * `pagination.total` is recounted so it does not reveal how many scopes sit outside the lock.
+ * A result it cannot read fails closed: passing it through would show every scope (FMDEV-921).
+ * Exported for its spec.
+ */
+export function filterScopesResult(
+  result: CallToolResult,
+  lock: ScopeLock,
+  log: (message: string) => void,
+): CallToolResult {
+  if (result.isError === true) return result;
+  const unreadable = (why: string): CallToolResult => {
+    log(`scope-lock: could not filter grc_scopes result (${why}) — withheld`);
+    return toolError('grc_scopes list returned a shape the scope lock cannot filter, so it was withheld.');
+  };
   const content = result.content;
-  if (!Array.isArray(content) || result.isError === true) return result;
-  const first = content[0] as { type?: string; text?: string } | undefined;
-  if (first?.type !== 'text' || typeof first.text !== 'string') return result;
+  const first = (Array.isArray(content) ? content[0] : undefined) as { type?: string; text?: string } | undefined;
+  if (first?.type !== 'text' || typeof first.text !== 'string') return unreadable('no text content');
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(first.text);
-    if (!Array.isArray(parsed)) return result;
-    const filtered = parsed.filter((s: unknown) => {
-      const id = (s as { id?: unknown; _id?: unknown }).id ?? (s as { _id?: unknown })._id;
-      return typeof id === 'string' && lock.authorizedIds.has(id);
-    });
-    return { ...result, content: [{ type: 'text', text: JSON.stringify(filtered) }] };
+    parsed = JSON.parse(first.text);
   } catch (parseError: unknown) {
-    log(`scope-lock: could not filter grc_scopes result (${String(parseError)}) — passing through`);
-    return result;
+    return unreadable(String(parseError));
   }
+  const authorized = (s: unknown): boolean => {
+    const id = (s as { id?: unknown; _id?: unknown }).id ?? (s as { _id?: unknown })._id;
+    return typeof id === 'string' && lock.authorizedIds.has(id);
+  };
+  let filtered: unknown;
+  if (Array.isArray(parsed)) {
+    filtered = parsed.filter(authorized);
+  } else if (typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as { items?: unknown }).items)) {
+    const envelope = parsed as { items: unknown[]; pagination?: unknown };
+    const items = envelope.items.filter(authorized);
+    const pagination =
+      typeof envelope.pagination === 'object' && envelope.pagination !== null
+        ? { ...envelope.pagination, total: items.length }
+        : envelope.pagination;
+    filtered = { ...envelope, items, ...(pagination === undefined ? {} : { pagination }) };
+  } else {
+    return unreadable('neither { items } nor an array');
+  }
+  return { ...result, content: [{ type: 'text', text: JSON.stringify(filtered) }] };
 }
 
 /**

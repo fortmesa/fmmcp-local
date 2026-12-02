@@ -174,12 +174,21 @@ async function fetchScopeList(gatewayClient: Client, env: string): Promise<Scope
     });
   }
 
-  if (!Array.isArray(parsed)) {
-    throw new Error(`grc_scopes list returned an unexpected result shape for env "${env}" (expected a JSON array).`);
+  // fmmcp-gw 0.7.2+ wraps the list in `{ items, pagination }` (unpaged `list` puts every scope in `items`);
+  // older gateways sent a bare array. Accept both (FMDEV-921).
+  const rows = Array.isArray(parsed)
+    ? parsed
+    : isRecord(parsed) && Array.isArray(parsed.items)
+      ? parsed.items
+      : undefined;
+  if (rows === undefined) {
+    throw new Error(
+      `grc_scopes list returned an unexpected result shape for env "${env}" (expected { items: [...] } or a JSON array).`,
+    );
   }
 
   const entries: ScopeListEntry[] = [];
-  for (const entry of parsed) {
+  for (const entry of rows) {
     if (!isRecord(entry)) continue;
     const { id, name } = entry;
     if (typeof id === 'string' && typeof name === 'string') {

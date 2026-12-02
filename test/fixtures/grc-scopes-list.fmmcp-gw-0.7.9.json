@@ -1,0 +1,8 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\n  \"items\": [\n    {\n      \"id\": \"6b05f3c0b569959a702d71b9\",\n      \"name\": \"fmlab\",\n      \"planActive\": true,\n      \"businessOwner\": null,\n      \"informationSecurityOfficer\": null,\n      \"informationSecurityEngineer\": [],\n      \"pocAtPartnerUserId\": null\n    },\n    {\n      \"id\": \"6b05f3c0b569959a702d71ba\",\n      \"name\": \"Alpha Scope\",\n      \"planActive\": false,\n      \"businessOwner\": null,\n      \"informationSecurityOfficer\": null,\n      \"informationSecurityEngineer\": [],\n      \"pocAtPartnerUserId\": null\n    },\n    {\n      \"id\": \"6b05f3c0b569959a702d71bb\",\n      \"name\": \"Beta Scope\",\n      \"planActive\": true,\n      \"businessOwner\": null,\n      \"informationSecurityOfficer\": null,\n      \"informationSecurityEngineer\": [],\n      \"pocAtPartnerUserId\": null\n    }\n  ],\n  \"pagination\": {\n    \"total\": 3,\n    \"limit\": null,\n    \"skip\": 0\n  }\n}"
+    }
+  ]
+}

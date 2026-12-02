@@ -265,6 +265,12 @@ Recorded as `.agent/DECISIONS.md` D020 (PO ruling, 2026-09-13).
 | `ERRATA.md`     | `/errata`   | Known bugs and issues                    |
 | `BURNDOWN-*.md` | `/burndown` | Systematic issue tracking and resolution |
 
+## Tickets
+
+From 2026-10-19: file every NEW issue in Jira project **FMDEV** with component `fmmcp-local` (add `fmmcp-gw` too if the change spans both). Types: Epic, Task (Sub-task), Security, Decision. Statuses: Backlog → Scoped → Planned → Implemented → Tested → Integrated → Merged / Done; Blocked (with a "Blocks" link); Archived only with user intent. There is no In Progress or In Review. Existing MFDV/FMENG tickets finish in their own project. Branch names: fm-devcontainer [docs/BRANCH-CONVENTIONS.md](https://bitbucket.org/fortmesa/fm-devcontainer/src/master/docs/BRANCH-CONVENTIONS.md) (see the top of this file). Live work JQL: `project in (FMDEV, MFDV, FMENG) AND statusCategory != Done` (exclude Archived). Full rules: the workspace guidance (FMDEV-4).
+
+`BURNDOWN-*.md` and `ERRATA.md` remain the in-repo working lists; anything that needs tracking beyond them goes to FMDEV.
+
 ## Key Constraints
 
 - **Visibility**: This repo may become public for transparency — no secrets, no server-side logic

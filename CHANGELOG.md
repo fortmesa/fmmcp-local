@@ -1,3 +1,37 @@
+## [2026-12-01] Release: FMDEV-921-scope-list-envelope
+
+- User: Matthew Fisch + Claude Code (FMDEV-921, FMDEV-4)
+- Version: 0.9.5 (CI stamps 0.9.<build>); patch (bug fix and a scope-lock hardening; no new setting or command)
+- Commit: (this commit)
+- Risk (R³): Low. The parser accepts both gateway shapes (spec on the recorded 0.7.9 envelope and the old bare
+  array); the scope-lock filter now fails closed on any shape it cannot read. Post-merge (declared, not blocking):
+  a live `scopes list` and a cold-cache `--scope-lock` session against fmmcp-gw 0.7.9 on the sandbox, which needs a
+  sandbox-minted agent token (awaiting the PO).
+
+### What's New
+
+- **Scope switching works again.** Locking to a scope by name, `scopes list` and the Saferoom scope switcher
+  failed whenever Saferoom had no saved scope list yet, because the gateway now wraps its scope list in a
+  different shape. Both shapes are read now.
+- **A scope lock hides the other scopes again.** With a scope lock on, the agent's own scope list now shows only
+  the locked scopes; since the gateway's change it had shown every scope you can reach.
+
+### Developer Notes
+
+- `src/registry/scope-resolve.ts` `fetchScopeList`: accepts fmmcp-gw 0.7.2+'s `{ items, pagination }` (unpaged
+  `list` returns every scope in `items`) and the older bare array; anything else still throws, naming both.
+- `src/local-mcp/proxy.ts` `filterScopesResult` (exported for its spec): filters `items` and recounts
+  `pagination.total` so the count does not reveal scopes outside the lock; still filters a bare array. A result it
+  cannot read now fails closed (a tool error, logged) instead of passing through unfiltered.
+- `test/fixtures/grc-scopes-list.fmmcp-gw-0.7.9.json`: the CallToolResult fmmcp-gw 0.7.9's own `grc_scopes`
+  handler emits for three scopes (generated from its dist, upstream stubbed). Spec
+  `test/registry/scope-list-envelope.fmdev-921.test.mjs` (8), seen red.
+
+### Docs (FMDEV-4)
+
+- `AGENTS.md` § Tickets: new tickets go to Jira FMDEV (component, types, statuses, live-work JQL); branch names
+  follow fm-devcontainer `docs/BRANCH-CONVENTIONS.md`.
+
 ## [2026-11-25] Release: FMDEV-879-config-legacy-tolerant
 
 - User: Matthew Fisch + Claude Code (FMDEV-879)
