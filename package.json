@@ -1,6 +1,6 @@
 {
   "name": "saferoom",
-  "version": "0.9.161",
+  "version": "0.9.162",
   "description": "Environment, scope, and credential management for the FortMesa MCP proxy — across Claude Code, VS Code, Cursor, Codex, and Antigravity.",
   "displayName": "FortMesa Saferoom",
   "publisher": "fortmesa",
@@ -16,7 +16,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://bitbucket.org/fortmesa/fmmcp-local.git"
+    "url": "https://github.com/fortmesa/fmmcp-local.git"
   },
   "activationEvents": [
     "onStartupFinished"
