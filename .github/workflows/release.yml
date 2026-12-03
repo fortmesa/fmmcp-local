@@ -37,10 +37,16 @@ name: Release
 # the same token for a Microsoft Entra token as a managed identity. The
 # global Azure DevOps PATs vsce used before stop working on 2026-12-01.
 
+# PROD IS CP-INITIATED ONLY (PO ruling 2 Dec 2026, FMDEV-1082; design FMDEV-1075).
+# A release starts only when a CP account (mfcp-fortmesa or ds-fortmesa) runs this
+# workflow by hand on a vMAJOR.MINOR.PATCH tag: Actions -> Release -> Run workflow
+# -> "Use workflow from" the tag. There is no push trigger, so no tag push starts a
+# release: not the PO's hand push, and not import.yml's push with GITHUB_TOKEN
+# (FMDEV-1081), which stops after pushing `main` and the tag. The `install` guard
+# below refuses any other ref or actor, and the `publish` environment (CP-only
+# reviewers) gates both publish jobs.
 on:
-  push:
-    tags:
-      - 'v*.*.*'
+  workflow_dispatch:
 
 # Read-only at the workflow level; every job below restates its own block.
 # GitHub REPLACES this default rather than merging with it, so a job that
@@ -58,11 +64,15 @@ jobs:
   # See fm-infra-onboarding/docs/security-model.md.
   install:
     name: Install
-    # Public repo only. The private repo (fortmesa-private/fmmcp-local) carries
-    # this file and the same v* tags, and a tag there must not cut a GitHub
-    # Release or try to publish. Every other job needs this one, so they all
-    # skip with it (FMDEV-519).
-    if: github.repository == 'fortmesa/fmmcp-local'
+    # Public repo only (FMDEV-519): the private repo carries this file too, and
+    # nothing there may cut a GitHub Release or publish. A v* tag ref only, so a
+    # dispatch on a branch cuts nothing. A CP account only (FMDEV-1082):
+    # triggering_actor is whoever started this run, re-runs included. Every other
+    # job needs this one, so they all skip with it.
+    if: >-
+      github.repository == 'fortmesa/fmmcp-local' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      contains(fromJSON('["mfcp-fortmesa","ds-fortmesa"]'), github.triggering_actor)
     runs-on: ubuntu-slim
     permissions:
       contents: read
@@ -229,8 +239,9 @@ jobs:
   # registry takes an OIDC token only from a release.yml job running in that
   # environment, and this is the only one. It trades that token for a publish
   # token that expires within minutes. The registration does not check the
-  # ref, so limit the environment's deployment tags to v*. Put required
-  # reviewers on it to hold a release for a human before it reaches Open VSX.
+  # ref, so limit the environment's deployment tags to v*. Its required
+  # reviewers are the CP accounts only (FMDEV-1082), so a human holds every
+  # release before it reaches Open VSX.
   publish-openvsx:
     name: Publish to Open VSX
     needs: release

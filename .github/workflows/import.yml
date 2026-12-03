@@ -1,0 +1,150 @@
+name: Import snapshot
+
+# FMDEV-1081 (design: FMDEV-1075; PO rulings D4 and 2 Dec 2026). The "latest" stage
+# of fmmcp-local publishing. It runs in THIS repo, github.com/fortmesa/fmmcp-local.
+#
+#   next    the private repo's publish-public.yml pushes every checked snapshot as
+#             the INTERNAL package ghcr.io/fortmesa-private/fmmcp-local-snapshot
+#             (FMDEV-1080), and prints its digest
+#   latest  this workflow: the swarm proposes it (Run workflow, with the digest), a
+#             CP account approves it in the `import` environment. It pulls the
+#             package with this job's own GITHUB_TOKEN, checks it, fast-forwards
+#             `main`, pushes the tag, and STOPS.
+#   prod    release.yml: a CP account runs it by hand on the tag (FMDEV-1082). This
+#             workflow cannot start it: it holds no `actions: write`, and a tag
+#             pushed with GITHUB_TOKEN starts no workflow. release.yml has no push
+#             trigger anyway.
+#
+# No stored credential (D4). The package is internal, so any repo in the enterprise
+# may read it with its own GITHUB_TOKEN (proven by the FMDEV-1075 canary, run
+# 46971176624). A cross-org grant is impossible.
+#
+# Workflow changes cannot come this way: GITHUB_TOKEN may not push a commit that
+# changes .github/workflows/. This job refuses such a snapshot before it pushes
+# anything, and that release goes out by hand (option E, FMDEV-1083).
+
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: 'Package digest (sha256:...) from the private publish run summary'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: import
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: Import the snapshot to main and tag it
+    if: github.repository == 'fortmesa/fmmcp-local' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: import
+    permissions:
+      contents: write # push main and the tag, nothing else
+      packages: read # pull the internal snapshot package
+    env:
+      PUBLIC_URL: https://github.com/fortmesa/fmmcp-local.git
+      IMAGE: ghcr.io/fortmesa-private/fmmcp-local-snapshot
+      DIGEST: ${{ inputs.digest }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false # the push step sets its own header, for that step only
+
+      - name: Pull the package by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "FATAL - digest must be sha256:<64 hex>"; exit 1; }
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull -q "${IMAGE}@${DIGEST}"
+          got="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}@${DIGEST}" | sed 's/.*@//')"
+          [[ "$got" == "$DIGEST" ]] || { echo "FATAL - pulled digest ${got} is not ${DIGEST}"; exit 1; }
+          mkdir -p in
+          cid="$(docker create "${IMAGE}@${DIGEST}" /manifest.json)"
+          docker cp "${cid}:/snapshot.bundle" in/snapshot.bundle
+          docker cp "${cid}:/manifest.json" in/manifest.json
+          docker rm -f "$cid" >/dev/null
+          docker logout ghcr.io
+          cat in/manifest.json
+
+      # Informational only, never fails the job. Answers FMDEV-1081's open question:
+      # can this repo's GITHUB_TOKEN LIST the internal package's tags across orgs? If
+      # yes, a schedule can find new snapshots without the swarm passing a digest.
+      - name: Probe whether this token can list the package's tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          rt="$(curl -s -u "${GITHUB_ACTOR}:${GH_TOKEN}" \
+            'https://ghcr.io/token?scope=repository:fortmesa-private/fmmcp-local-snapshot:pull&service=ghcr.io' |
+            node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).token||"")}catch{}})')"
+          code="$(curl -s -o tags.json -w '%{http_code}' -H "Authorization: Bearer ${rt}" \
+            https://ghcr.io/v2/fortmesa-private/fmmcp-local-snapshot/tags/list)"
+          n="$(node -e 'try{console.log((require("./tags.json").tags||[]).length)}catch{console.log("n/a")}')"
+          echo "tag-list probe: HTTP ${code}, ${n} tags"
+          echo "Tag-list probe (FMDEV-1081 schedule question): HTTP ${code}, ${n} tags" >> "$GITHUB_STEP_SUMMARY"
+          rm -f tags.json
+
+      - name: Check the snapshot before anything is pushed
+        run: |
+          set -euo pipefail
+          field() { node -e 'const m=require("./in/manifest.json");const v=m[process.argv[1]];if(v===undefined||v===null||v===""){process.exit(1)};process.stdout.write(String(v))' "$1"; }
+          [[ "$(field schema)" == "1" ]] || { echo "FATAL - unknown manifest schema"; exit 1; }
+          VERSION="$(field version)"; TAG="$(field tag)"; BASE="$(field base)"; COMMIT="$(field commit)"; TREE="$(field tree)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v${VERSION}" ]] || { echo "FATAL - bad version/tag in manifest"; exit 1; }
+
+          git fetch -q --tags "$PUBLIC_URL" "+refs/heads/main:refs/remotes/origin/main"
+          TIP="$(git rev-parse refs/remotes/origin/main)"
+          [[ "$TIP" == "$BASE" ]] || { echo "FATAL - main moved: tip ${TIP}, snapshot base ${BASE}. Use a newer snapshot."; exit 1; }
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then echo "FATAL - ${TAG} already exists"; exit 1; fi
+          MM="${VERSION%.*}"; PATCH="${VERSION##*.}"
+          HIGH="$(git tag -l "v${MM}.*" | sed -nE "s/^v${MM//./\\.}\.([0-9]+)$/\1/p" | sort -n | tail -1)"
+          [[ "$PATCH" == "$(( ${HIGH:-0} + 1 ))" ]] || { echo "FATAL - ${TAG} is not the highest v${MM}.* (${HIGH:-none}) + 1"; exit 1; }
+
+          git bundle verify -q in/snapshot.bundle
+          git fetch -q in/snapshot.bundle "+refs/heads/snapshot:refs/import/snapshot"
+          [[ "$(git rev-parse refs/import/snapshot)" == "$COMMIT" ]] || { echo "FATAL - bundle commit is not the manifest's"; exit 1; }
+          [[ "$(git rev-parse "${COMMIT}^{tree}")" == "$TREE" ]] || { echo "FATAL - tree is not the manifest's"; exit 1; }
+          [[ "$(git rev-list --count "${BASE}..${COMMIT}")" == "1" && "$(git rev-parse "${COMMIT}^")" == "$BASE" ]] ||
+            { echo "FATAL - the snapshot is not exactly one commit on main"; exit 1; }
+          git show "${COMMIT}:package.json" | grep -q "\"version\": \"${VERSION}\"" || { echo "FATAL - package.json is not ${VERSION}"; exit 1; }
+          [[ -n "$(git ls-tree --name-only "$COMMIT" -- .github/workflows/release.yml)" ]] || { echo "FATAL - release.yml missing"; exit 1; }
+          if ! git diff --quiet "$BASE" "$COMMIT" -- .github/workflows; then
+            git diff --stat "$BASE" "$COMMIT" -- .github/workflows
+            echo "FATAL - this snapshot changes .github/workflows; GITHUB_TOKEN cannot push it. Release it by hand (option E)."
+            exit 1
+          fi
+          { echo "VERSION=${VERSION}"; echo "TAG=${TAG}"; echo "COMMIT=${COMMIT}"; echo "BASE=${BASE}"; } >> "$GITHUB_ENV"
+
+      - name: Push main, then the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          # The token goes in a header for this URL only, never in a URL.
+          git config "http.${PUBLIC_URL}.extraheader" \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          # main first, so the tag always points at a commit main has. A plain
+          # fast-forward: if main moved since the check, git refuses.
+          git push "$PUBLIC_URL" "${COMMIT}:refs/heads/main"
+          git tag -a "$TAG" "$COMMIT" -m "Release ${TAG}"
+          git push "$PUBLIC_URL" "refs/tags/${TAG}"
+          git config --unset-all "http.${PUBLIC_URL}.extraheader"
+          {
+            echo "### Imported ${TAG}"
+            echo ""
+            echo "main: \`${BASE}\` -> \`${COMMIT}\`, tag \`${TAG}\`, package \`${IMAGE}@${DIGEST}\`."
+            echo ""
+            echo "**Prod is CP-initiated:** a CP account runs Actions -> Release -> Run workflow, with \"Use workflow from\" set to tag \`${TAG}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
