@@ -23,7 +23,8 @@
 // final line for observability, since there is nothing left to clean up by
 // hand.
 import { chmodSync } from 'node:fs';
-import { join } from 'node:path';
+import { processLaunchContext, resolveLaunchSpec, type LaunchContext } from '../registry/launch-spec.js';
+import { findWindowsNode } from '../registry/windows-node.js';
 import * as vscode from 'vscode';
 import { getConfigPath, loadConfig, onConfigWarnings, watchConfig, type Config } from '../registry/config.js';
 import { detectCapabilities } from './fork-detect.js';
@@ -98,6 +99,23 @@ export function ideSyncChanged(previous: Config['ideSync'] | undefined, next: Co
 }
 
 /**
+ * Whether a config change needs an IDE sync pass: the first call, any
+ * `ideSync.*` flag change, a `systemCertificates` change (it changes the
+ * launch spec every IDE file carries), or `mcpConfiguration` going from
+ * manual to auto. Pure, for the same reason as
+ * {@link ideSyncChanged}.
+ */
+export function syncPassNeeded(
+  previous: Pick<Config, 'ideSync' | 'systemCertificates' | 'mcpConfiguration'> | undefined,
+  next: Pick<Config, 'ideSync' | 'systemCertificates' | 'mcpConfiguration'>,
+): boolean {
+  if (previous === undefined) return true;
+  // Manual to Auto writes the entries; Auto to Manual writes and removes nothing.
+  if (previous.mcpConfiguration === 'manual' && next.mcpConfiguration === 'auto') return true;
+  return ideSyncChanged(previous.ideSync, next.ideSync) || previous.systemCertificates !== next.systemCertificates;
+}
+
+/**
  * Resolve the proxy-launch server spec from the extension's OWN install
  * path — never the open workspace folder (UX-ROUND-2-PLAN.md W1 / T020).
  *
@@ -117,9 +135,36 @@ export function ideSyncChanged(previous: Config['ideSync'] | undefined, next: Co
  * in, an object out) so it's directly unit-testable without a real
  * `vscode.ExtensionContext` — see
  * `test/registry/extension-resolve-server-spec.test.mjs`.
+ *
+ * The per-OS shape (the script on Linux and macOS, the editor's runtime plus
+ * the CLI entry on Windows) comes from `../registry/launch-spec.ts`; the
+ * optional `context` lets a spec simulate another platform.
  */
-export function resolveServerSpec(extensionPath: string): ServerSpec {
-  return { command: join(extensionPath, 'launch-mcp.sh'), args: [] };
+export function resolveServerSpec(
+  extensionPath: string,
+  context: LaunchContext = processLaunchContext(extensionPath),
+): ServerSpec {
+  const spec = resolveLaunchSpec(context);
+  return {
+    command: spec.command,
+    args: [...spec.args],
+    ...(spec.launchEnv !== undefined ? { launchEnv: spec.launchEnv } : {}),
+  };
+}
+
+/**
+ * What the MCP provider hands VS Code for the CURRENT config: nothing until a
+ * config is loaded or while `ideSync.vscode` is off, otherwise the launch
+ * spec with `systemCertificates` applied. Called on every re-fetch, so a
+ * settings change reaches VS Code through `fireChanged()`.
+ */
+export function mcpProviderSpec(
+  config: Config | undefined,
+  extensionPath: string,
+  launchContext: LaunchContext,
+): ServerSpec | undefined {
+  if (config?.ideSync.vscode !== true) return undefined;
+  return resolveServerSpec(extensionPath, { ...launchContext, systemCa: config.systemCertificates });
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -159,17 +204,32 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   const repoRoot = context.extensionPath;
-  const serverSpec = resolveServerSpec(repoRoot);
+  // Windows prefers an installed Node.js. Probed once, before the provider's
+  // first answer and the first sync pass; bounded by a 5 s timeout per
+  // candidate and normally tens of milliseconds. No probe elsewhere.
+  const windowsNode = process.platform === 'win32' ? await findWindowsNode() : undefined;
+  if (process.platform === 'win32') {
+    log.info(
+      windowsNode !== undefined
+        ? `installed Node.js ${windowsNode.version} found at ${windowsNode.path}; it runs the MCP server`
+        : "no usable Node.js on PATH; the MCP server runs on the editor's runtime",
+    );
+  }
+  const launchContext = processLaunchContext(repoRoot, undefined, { node: windowsNode });
+  const serverSpec = resolveServerSpec(repoRoot, launchContext);
   log.info(`launch-mcp.sh / bundled CLI resolved from the extension install path: ${repoRoot}`);
   // Belt-and-braces: some packaging/install paths don't reliably preserve the
   // executable bit on a shell script shipped inside a .vsix. Re-assert it
   // before the file is ever spawned; a failure here (e.g. a read-only
   // install dir) is logged, not fatal — the spawn itself will surface the
-  // real error if the bit truly can't be set.
-  try {
-    chmodSync(serverSpec.command, 0o755);
-  } catch (error) {
-    log.warn(`could not ensure launch-mcp.sh is executable: ${errorMessage(error)}`);
+  // real error if the bit truly can't be set. Windows launches the editor's
+  // own executable instead of the script, so there is nothing to chmod there.
+  if (launchContext.platform !== 'win32') {
+    try {
+      chmodSync(serverSpec.command, 0o755);
+    } catch (error) {
+      log.warn(`could not ensure launch-mcp.sh is executable: ${errorMessage(error)}`);
+    }
   }
 
   // Tracks the most recently loaded config so the MCP provider's spec
@@ -180,11 +240,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // "serve no definition" rather than assuming the flag is on, matching the
   // conservative default while activation is still in flight.
   let currentConfig: Config | undefined;
-  const mcpProvider = registerMcpProvider(
-    context,
-    () => (currentConfig?.ideSync.vscode === true ? serverSpec : undefined),
-    log,
-  );
+  const mcpProvider = registerMcpProvider(context, () => mcpProviderSpec(currentConfig, repoRoot, launchContext), log);
 
   const statusBar = createStatusBar(context);
 
@@ -246,7 +302,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     saferoomTreeProvider.refresh();
   };
 
-  registerIdeSyncCommands(context, repoRoot, log);
+  registerIdeSyncCommands(context, repoRoot, log, launchContext);
   registerSwitcherCommands(context, log, clientVersion);
   registerLoginCommand(context, log);
   registerSessionCommands(context, log);
@@ -316,8 +372,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // by this VSIX's own settings reconciliation, the CLI, or a hand-edit.
   //
   // Additionally (R3/F4, plan amendment A1): run an IDE-sync pass on
-  // activation (the first call — `previousIdeSync` is still `undefined`) and
-  // whenever the `ideSync.*` flags themselves differ from the previous call
+  // activation (the first call — `previousConfig` is still `undefined`) and
+  // whenever the `ideSync.*` flags or `systemCertificates` differ from the previous call
   // — never on every config change, since env/scope switches don't affect
   // the (byte-stable-by-design) IDE projections. `applyConfig` itself stays
   // synchronous, as it already was: the sync pass is fired-and-forgotten
@@ -344,7 +400,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     void statusBarController.refresh(config);
   };
 
-  let previousIdeSync: Config['ideSync'] | undefined;
+  let previousConfig: Config | undefined;
   const applyConfig = (config: Config): void => {
     currentConfig = config;
     log.setLevel(config.logLevel);
@@ -354,12 +410,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     refreshSaferoomSettingsIfOpen(clientVersion, log);
     refreshScopeSelectionIfOpen(clientVersion, log);
 
-    if (ideSyncChanged(previousIdeSync, config.ideSync)) {
-      void runSyncPass(repoRoot, log).catch((error: unknown) => {
+    if (syncPassNeeded(previousConfig, config)) {
+      void runSyncPass(repoRoot, log, { launchContext }).catch((error: unknown) => {
         log.error(`ideSync-triggered sync pass failed unexpectedly: ${errorMessage(error)}`);
       });
     }
-    previousIdeSync = config.ideSync;
+    previousConfig = config;
   };
 
   try {

@@ -116,25 +116,35 @@ version wrote) falls back to its default and Saferoom tells you which one; the
 rest of your settings still load. An unreadable scope lock falls back to your
 listed scopes only, never to every scope.
 
-| Setting                                                                  | What it does                                                                                                                    | Values                              | Default                 |
-| :----------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ | :---------------------------------- | :---------------------- |
-| `fortmesa.activeEnv`                                                     | The active FortMesa environment; switching re-targets the MCP server for every synced IDE                                       | environment name                    | `prod`                  |
-| `fortmesa.environments`                                                  | Environments Saferoom can target, including servers you add yourself                                                            | map of env name → `{ gateway }`     | production gateway only |
-| `fortmesa.scopeLock.mode`                                                | How the accessible-scope set is expressed                                                                                       | `single` / `multi` / `unlocked`     | `unlocked`              |
-| `fortmesa.scopeLock.scopes`                                              | The accessible scope name(s); ignored when `mode` is `unlocked`                                                                 | array of scope names                | `[]`                    |
-| `fortmesa.disabledTools`                                                 | Tool names hidden from the agent's tool list and refused on a direct call                                                       | array of tool names                 | `[]`                    |
-| `fortmesa.documentsMode`                                                 | Which document tools are exposed: `local` reads and writes your disk, `network` exposes the gateway's signed-link tools instead | `local` / `network`                 | `local`                 |
-| `fortmesa.ideSync.<claude\|vscode\|cursor\|codex\|antigravity\|copilot>` | Keep the `fortmesa` MCP server registration synced to that IDE                                                                  | boolean                             | `true`                  |
-| `fortmesa.logLevel`                                                      | Log verbosity for the extension's output channel and the local MCP server                                                       | `debug` / `info` / `warn` / `error` | `info`                  |
+| Setting                                                                  | What it does                                                                                                                                                                                                                                                   | Values                              | Default                       |
+| :----------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------- | :---------------------------- |
+| `fortmesa.activeEnv`                                                     | The active FortMesa environment; switching re-targets the MCP server for every synced IDE                                                                                                                                                                      | environment name                    | `prod`                        |
+| `fortmesa.environments`                                                  | Environments Saferoom can target, including servers you add yourself                                                                                                                                                                                           | map of env name → `{ gateway }`     | production gateway only       |
+| `fortmesa.scopeLock.mode`                                                | How the accessible-scope set is expressed                                                                                                                                                                                                                      | `single` / `multi` / `unlocked`     | `unlocked`                    |
+| `fortmesa.scopeLock.scopes`                                              | The accessible scope name(s); ignored when `mode` is `unlocked`                                                                                                                                                                                                | array of scope names                | `[]`                          |
+| `fortmesa.disabledTools`                                                 | Tool names hidden from the agent's tool list and refused on a direct call                                                                                                                                                                                      | array of tool names                 | `[]`                          |
+| `fortmesa.documentsMode`                                                 | Which document tools are exposed: `local` reads and writes your disk, `network` exposes the gateway's signed-link tools instead                                                                                                                                | `local` / `network`                 | `local`                       |
+| `fortmesa.ideSync.<claude\|vscode\|cursor\|codex\|antigravity\|copilot>` | Keep the `fortmesa` MCP server registration synced to that IDE                                                                                                                                                                                                 | boolean                             | `true`                        |
+| `fortmesa.logLevel`                                                      | Log verbosity for the extension's output channel and the local MCP server                                                                                                                                                                                      | `debug` / `info` / `warn` / `error` | `info`                        |
+| `fortmesa.mcpConfiguration`                                              | How MCP client configuration is kept. Auto: Saferoom writes and updates the fortmesa entry in each client it finds. Manual: Saferoom never writes or changes any client's MCP configuration; use "FortMesa: Show MCP Configuration" to copy the entry yourself | `auto` / `manual`                   | `auto`                        |
+| `fortmesa.systemCertificates`                                            | Trust the certificates in the operating system's store when connecting to FortMesa. Needed if your network inspects TLS traffic, otherwise sign-in or the MCP server fails with a certificate error                                                            | `true` / `false`                    | on for Windows, off elsewhere |
 
 `~/.fmcode/config.json` and `~/.fmcode/credentials.json` (`0600`) are
 machine-scoped on purpose — Settings Sync never carries them to another host.
 
 ## Requirements
 
-- Node.js **≥ 24**
 - VS Code **≥ 1.102** (for the extension)
+- Node.js **≥ 22.15**. A current LTS release is recommended.
+  - **Linux and macOS**: required, as `node` on your `PATH`. The extension starts the MCP server with it, and the
+    command-line tool runs on it.
+  - **Windows**: the extension needs no Node.js of its own. It starts the MCP server with an installed Node.js
+    22.15 or later when there is one, otherwise with VS Code's own runtime. It never runs a shell script. The
+    command-line tool needs Node.js 22.15 or later.
+  - **Claude Desktop bundle**: declares the same minimum, Node.js 22.15.
 - A FortMesa account
+
+Keep Node.js on the latest release of its line: that is where Node.js ships its security fixes.
 
 ## Documentation
 

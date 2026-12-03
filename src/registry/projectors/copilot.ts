@@ -2,7 +2,8 @@ import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir, platform } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { FortmesaServerSpec, ProjectorResult } from '../../shared/types.js';
+import type { FortmesaServerSpec, ManualEntry, ProjectorResult } from '../../shared/types.js';
+import { envMatches, launchEnvOf } from './launch-env.js';
 
 /**
  * GitHub Copilot (VS Code) projector — USER-LEVEL configuration.
@@ -37,6 +38,8 @@ const RESTART_NOTE = 'run "MCP: List Servers" in VS Code (or restart it) to pick
 interface CopilotServerEntry {
   readonly command: string;
   readonly args: readonly string[];
+  /** Written only when the spec carries a launch environment (Windows). */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -83,6 +86,7 @@ function isCopilotServerEntry(value: unknown): value is CopilotServerEntry {
 
 function entriesEqual(a: CopilotServerEntry, b: CopilotServerEntry): boolean {
   if (a.command !== b.command) return false;
+  if (!envMatches(a.env, b.env)) return false;
   if (a.args.length !== b.args.length) return false;
   return a.args.every((value, index) => value === b.args[index]);
 }
@@ -149,6 +153,20 @@ export async function detect(): Promise<boolean> {
  * `enabled: false` actively removes our entry rather than merely skipping the
  * write, so flipping the toggle off cleans up a previous projection.
  */
+function desiredEntry(spec: FortmesaServerSpec): CopilotServerEntry {
+  const env = launchEnvOf(spec);
+  return { command: spec.command, args: [...spec.args], ...(env !== undefined ? { env: { ...env } } : {}) };
+}
+
+/** The entry this projector writes, as a pasteable fragment for the file it would edit (manual MCP configuration). Built by the same code `project()` writes with. */
+export function manualEntry(spec: FortmesaServerSpec): ManualEntry {
+  return {
+    file: copilotMcpJsonPath(),
+    format: 'json',
+    text: `${JSON.stringify({ servers: { fortmesa: desiredEntry(spec) } }, null, 2)}\n`,
+  };
+}
+
 export async function project(spec: FortmesaServerSpec, enabled: boolean): Promise<ProjectorResult> {
   const path = copilotMcpJsonPath();
 
@@ -158,7 +176,7 @@ export async function project(spec: FortmesaServerSpec, enabled: boolean): Promi
     const existingRaw = servers.fortmesa;
 
     if (enabled) {
-      const desired: CopilotServerEntry = { command: spec.command, args: [...spec.args] };
+      const desired = desiredEntry(spec);
       const existingEntry = isCopilotServerEntry(existingRaw) ? existingRaw : undefined;
 
       if (existingEntry !== undefined && entriesEqual(existingEntry, desired)) {

@@ -48,6 +48,8 @@ const EXPECTED_DEFAULT_CONFIG = {
   logLevel: 'info',
   disabledTools: [],
   documentsMode: 'local',
+  systemCertificates: false,
+  mcpConfiguration: 'auto',
 };
 
 /**
@@ -413,5 +415,92 @@ test('loadConfig: with no config.json present, creates one with default content 
 
     const onDisk = JSON.parse(await readFile(configPath, 'utf-8'));
     assert.deepEqual(onDisk, EXPECTED_DEFAULT_CONFIG);
+  });
+});
+
+// --- systemCertificates (trust the operating system's certificate store) ---
+
+test('loadConfig: a config.json without systemCertificates loads it as false and is not rewritten', async () => {
+  await withIsolatedFmcodeDir(async (tmpDir) => {
+    const legacy = { ...EXPECTED_DEFAULT_SHAPE_FOR_SYSTEM_CA() };
+    delete legacy.systemCertificates;
+    const path = join(tmpDir, 'config.json');
+    const text = `${JSON.stringify(legacy, null, 2)}\n`;
+    await writeFile(path, text, 'utf8');
+    const { config, warnings } = await loadConfigWithWarnings();
+    assert.equal(config.systemCertificates, false);
+    assert.deepEqual(warnings, []);
+    assert.equal(await readFile(path, 'utf8'), text);
+  });
+});
+
+test('saveConfig/loadConfig: systemCertificates true round-trips', async () => {
+  await withIsolatedFmcodeDir(async () => {
+    const config = await loadConfig();
+    await saveConfig({ ...config, systemCertificates: true });
+    assert.equal((await loadConfig()).systemCertificates, true);
+  });
+});
+
+test('loadConfig: an invalid systemCertificates falls back to false with a warning; the rest survives', async () => {
+  await withIsolatedFmcodeDir(async (tmpDir) => {
+    const bad = { ...EXPECTED_DEFAULT_SHAPE_FOR_SYSTEM_CA(), systemCertificates: 'yes', logLevel: 'debug' };
+    await writeFile(join(tmpDir, 'config.json'), JSON.stringify(bad), 'utf8');
+    const { config, warnings } = await loadConfigWithWarnings();
+    assert.equal(config.systemCertificates, false);
+    assert.equal(config.logLevel, 'debug');
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /systemCertificates/);
+  });
+});
+
+function EXPECTED_DEFAULT_SHAPE_FOR_SYSTEM_CA() {
+  return {
+    version: 1,
+    activeEnv: 'sandbox',
+    scopeLock: { mode: 'unlocked', scopes: [] },
+    environments: { sandbox: { gateway: 'http://localhost:3020/mcp' } },
+    ideSync: { claude: true, vscode: true, cursor: true, codex: true, antigravity: true, copilot: true },
+    logLevel: 'info',
+    disabledTools: [],
+    documentsMode: 'local',
+    systemCertificates: false,
+    mcpConfiguration: 'auto',
+  };
+}
+
+// --- mcpConfiguration (Auto | Manual) ---
+
+test('loadConfig: a config.json without mcpConfiguration loads it as auto and is not rewritten', async () => {
+  await withIsolatedFmcodeDir(async (tmpDir) => {
+    const legacy = { ...EXPECTED_DEFAULT_SHAPE_FOR_SYSTEM_CA() };
+    delete legacy.mcpConfiguration;
+    const path = join(tmpDir, 'config.json');
+    const text = `${JSON.stringify(legacy, null, 2)}\n`;
+    await writeFile(path, text, 'utf8');
+    const { config, warnings } = await loadConfigWithWarnings();
+    assert.equal(config.mcpConfiguration, 'auto');
+    assert.deepEqual(warnings, []);
+    assert.equal(await readFile(path, 'utf8'), text);
+  });
+});
+
+test('saveConfig/loadConfig: mcpConfiguration manual round-trips', async () => {
+  await withIsolatedFmcodeDir(async () => {
+    const config = await loadConfig();
+    await saveConfig({ ...config, mcpConfiguration: 'manual' });
+    assert.equal((await loadConfig()).mcpConfiguration, 'manual');
+  });
+});
+
+test('loadConfig: an invalid mcpConfiguration falls back to auto with a warning; the rest survives', async () => {
+  await withIsolatedFmcodeDir(async (tmpDir) => {
+    const bad = { ...EXPECTED_DEFAULT_SHAPE_FOR_SYSTEM_CA(), mcpConfiguration: 'sometimes', systemCertificates: true };
+    await writeFile(join(tmpDir, 'config.json'), JSON.stringify(bad), 'utf8');
+    const { config, warnings } = await loadConfigWithWarnings();
+    assert.equal(config.mcpConfiguration, 'auto');
+    assert.equal(config.systemCertificates, true);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /mcpConfiguration/);
   });
 });

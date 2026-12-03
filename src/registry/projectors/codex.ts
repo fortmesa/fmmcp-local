@@ -6,7 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { parse, stringify, TomlDate, type TomlTableWithoutBigInt, type TomlValueWithoutBigInt } from 'smol-toml';
-import type { FortmesaServerSpec, ProjectorResult } from '../../shared/types.js';
+import type { FortmesaServerSpec, ManualEntry, ProjectorResult } from '../../shared/types.js';
+import { envMatches, launchEnvOf } from './launch-env.js';
 
 /**
  * OpenAI Codex CLI/IDE projector (VSIX-PLAN.md §3.3 row 4; curriculum
@@ -99,6 +100,7 @@ function fortmesaEntryMatches(existing: TomlValueWithoutBigInt | undefined, spec
   const { command, args, enabled } = existing;
   if (typeof command !== 'string' || command !== spec.command) return false;
   if (enabled !== true) return false;
+  if (!envMatches(existing.env, launchEnvOf(spec))) return false;
   if (!Array.isArray(args) || args.length !== spec.args.length) return false;
 
   return args.every((value, index) => typeof value === 'string' && value === spec.args[index]);
@@ -115,24 +117,46 @@ async function pathExists(path: string): Promise<boolean> {
 
 /**
  * Is a `codex` executable present on `PATH`? Checked by direct filesystem
- * probing (`X_OK` access on `<dir>/codex` for each `PATH` entry) rather than
+ * probing (`X_OK` on `<dir>/codex`; on Windows, existence of `codex` plus each
+ * `PATHEXT` extension) for each `PATH` entry rather than
  * shelling out to `which`/`command -v`, so this has no dependency on either
  * being present in a minimal container image.
  */
-async function isCodexCliOnPath(): Promise<boolean> {
+/**
+ * The file names a `codex` command can have in one `PATH` directory. On
+ * Windows a command is found by appending each `PATHEXT` extension (npm
+ * installs `codex.cmd`, a native install `codex.exe`); `PATHEXT` falls back
+ * to the system default when unset. Everywhere else it is the bare name.
+ */
+export function codexCandidateNames(platform: NodeJS.Platform, pathExt: string | undefined): string[] {
+  if (platform !== 'win32') return ['codex'];
+  const raw = pathExt !== undefined && pathExt !== '' ? pathExt : '.COM;.EXE;.BAT;.CMD';
+  const extensions = raw
+    .split(';')
+    .map((ext) => ext.trim().toLowerCase())
+    .filter((ext) => ext !== '');
+  return [...new Set(extensions)].map((ext) => `codex${ext}`);
+}
+
+async function isCodexCliOnPath(platform: NodeJS.Platform): Promise<boolean> {
   const pathEnv = process.env.PATH;
   if (pathEnv === undefined || pathEnv === '') return false;
 
-  const dirs = pathEnv.split(delimiter).filter((dir) => dir !== '');
+  // Windows has no execute bit: a file that exists under a PATHEXT name runs.
+  const mode = platform === 'win32' ? constants.F_OK : constants.X_OK;
+  const names = codexCandidateNames(platform, process.env.PATHEXT);
+  const dirs = pathEnv.split(platform === 'win32' ? ';' : delimiter).filter((dir) => dir !== '');
   const results = await Promise.all(
-    dirs.map(async (dir) => {
-      try {
-        await access(join(dir, 'codex'), constants.X_OK);
-        return true;
-      } catch {
-        return false;
-      }
-    }),
+    dirs.flatMap((dir) =>
+      names.map(async (name) => {
+        try {
+          await access(join(dir, name), mode);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+    ),
   );
 
   return results.includes(true);
@@ -256,7 +280,10 @@ async function projectViaCli(spec: FortmesaServerSpec, enabled: boolean): Promis
   const wasPresent = existingEntry !== undefined;
 
   try {
-    await execFileAsync('codex', ['mcp', 'add', 'fortmesa', '--', spec.command, ...spec.args]);
+    const env = launchEnvOf(spec);
+    const envFlags =
+      env !== undefined ? Object.entries(env).flatMap(([key, value]) => ['--env', `${key}=${value}`]) : [];
+    await execFileAsync('codex', ['mcp', 'add', 'fortmesa', ...envFlags, '--', spec.command, ...spec.args]);
   } catch (error) {
     return {
       target: TARGET,
@@ -271,6 +298,31 @@ async function projectViaCli(spec: FortmesaServerSpec, enabled: boolean): Promis
     action: wasPresent ? 'updated' : 'added',
     detail: `${wasPresent ? 'updated' : 'added'} the "fortmesa" server via "codex mcp add"`,
     restartNote: RESTART_NOTE,
+  };
+}
+
+/** The `mcp_servers.fortmesa` table the file path writes. */
+function desiredTable(spec: FortmesaServerSpec): TomlTableWithoutBigInt {
+  const env = launchEnvOf(spec);
+  return {
+    command: spec.command,
+    args: [...spec.args],
+    enabled: true,
+    ...(env !== undefined ? { env: { ...env } } : {}),
+  };
+}
+
+/**
+ * The entry this projector writes, as a pasteable fragment for the file it
+ * would edit (manual MCP configuration): the `[mcp_servers.fortmesa]` table,
+ * serialised by the same `smol-toml` call and built by the same function as
+ * the file path's write.
+ */
+export function manualEntry(spec: FortmesaServerSpec): ManualEntry {
+  return {
+    file: codexConfigPath(),
+    format: 'toml',
+    text: stringify({ mcp_servers: { fortmesa: desiredTable(spec) } }),
   };
 }
 
@@ -323,7 +375,7 @@ async function projectViaFileFallback(spec: FortmesaServerSpec, enabled: boolean
     }
 
     const wasPresent = existingEntry !== undefined;
-    mcpServers.fortmesa = { command: spec.command, args: [...spec.args], enabled: true };
+    mcpServers.fortmesa = desiredTable(spec);
     doc.mcp_servers = mcpServers;
     await writeTomlDocument(path, doc);
 
@@ -350,7 +402,12 @@ async function projectViaFileFallback(spec: FortmesaServerSpec, enabled: boolean
  * can probe for besides these two).
  */
 export async function detect(): Promise<boolean> {
-  const [cliOnPath, configExists] = await Promise.all([isCodexCliOnPath(), pathExists(codexConfigPath())]);
+  return detectOnPlatform(process.platform);
+}
+
+/** {@link detect} for a given platform; exported so the Windows probe is specced on any OS. */
+export async function detectOnPlatform(platform: NodeJS.Platform): Promise<boolean> {
+  const [cliOnPath, configExists] = await Promise.all([isCodexCliOnPath(platform), pathExists(codexConfigPath())]);
   return cliOnPath || configExists;
 }
 
@@ -363,8 +420,21 @@ export async function detect(): Promise<boolean> {
  * in-file `enabled: false`) is how this target's opt-out works.
  */
 export async function project(spec: FortmesaServerSpec, enabled: boolean): Promise<ProjectorResult> {
+  return projectOnPlatform(spec, enabled, process.platform);
+}
+
+/**
+ * {@link project} for a given platform; exported for specs. On Windows the
+ * `codex` command is usually an npm `.cmd` shim, which `execFile` cannot run
+ * without a shell, so Windows always takes the file path.
+ */
+export async function projectOnPlatform(
+  spec: FortmesaServerSpec,
+  enabled: boolean,
+  platform: NodeJS.Platform,
+): Promise<ProjectorResult> {
   try {
-    if (await isCodexCliOnPath()) {
+    if (platform !== 'win32' && (await isCodexCliOnPath(platform))) {
       return await projectViaCli(spec, enabled);
     }
     return await projectViaFileFallback(spec, enabled);

@@ -13,6 +13,7 @@ import { NO_EVENT_CLIENT, type EventClient } from './event-client.js';
 import { newEventId, type ErrorClass, type EventKind, type EventOutcome } from '../registry/events/event-record.js';
 import { classifyError } from '../registry/events/summarize.js';
 import { beginToolEvent } from './tool-events.js';
+import { performance } from 'node:perf_hooks';
 import type { LocalToolRegistry } from './tools/registry.js';
 
 /**
@@ -303,7 +304,10 @@ export async function startProxy(options: ProxyOptions): Promise<ConnectedProxy>
     log,
   });
 
+  // Startup timing on stderr (diagnostic only): the first tools/list is timed once.
+  let firstToolsListLogged = false;
   server.setRequestHandler('tools/list', async () => {
+    const listStarted = performance.now();
     // No upstream yet (sign-in still running): advertise the local tools alone
     // rather than failing the request, and do NOT populate the schema cache
     // from an empty answer. A host that cannot list tools treats the server as
@@ -317,7 +321,14 @@ export async function startProxy(options: ProxyOptions): Promise<ConnectedProxy>
     // and which side wins is now the user's choice rather than a hard-coded filter —
     // `mergeToolLists` owns that rule, and `tools/call` below routes by the same one, so
     // the advertised list and the routing cannot drift apart.
-    return { tools: mergeToolLists(upstream.tools, registry.listDefs(), documentsMode, disabledTools) };
+    const listed = { tools: mergeToolLists(upstream.tools, registry.listDefs(), documentsMode, disabledTools) };
+    if (!firstToolsListLogged) {
+      firstToolsListLogged = true;
+      log(
+        `Startup: first tools/list answered in ${String(Math.round(performance.now() - listStarted))} ms with ${String(listed.tools.length)} tools`,
+      );
+    }
+    return listed;
   });
 
   /**
@@ -459,6 +470,7 @@ export async function startProxy(options: ProxyOptions): Promise<ConnectedProxy>
 
   const stdioTransport = new StdioServerTransport();
   await mcp.connect(stdioTransport);
+  log(`Startup: ready for initialize after ${String(Math.round(performance.now()))} ms`);
   // NOTE: `registry` may still be empty at this exact point — cli.ts's
   // runProxy registers the local documents tools AFTER this function
   // resolves (F3: so they can capture a `getLock` closure over the fully

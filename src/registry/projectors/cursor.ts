@@ -2,7 +2,8 @@ import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { FortmesaServerSpec, ProjectorResult } from '../../shared/types.js';
+import type { FortmesaServerSpec, ManualEntry, ProjectorResult } from '../../shared/types.js';
+import { envMatches, launchEnvOf } from './launch-env.js';
 
 /**
  * Cursor IDE projector (VSIX-PLAN.md §3.3 row 3; curriculum 04 §3).
@@ -35,6 +36,8 @@ const RESTART_NOTE = "open Cursor's MCP settings panel and click Refresh (or res
 interface CursorServerEntry {
   readonly command: string;
   readonly args: readonly string[];
+  /** Written only when the spec carries a launch environment (Windows). */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** Resolve the Cursor home directory. `CURSOR_HOME_DIR` overrides `~/.cursor` for tests. */
@@ -67,6 +70,7 @@ function isCursorServerEntry(value: unknown): value is CursorServerEntry {
 
 function entriesEqual(a: CursorServerEntry, b: CursorServerEntry): boolean {
   if (a.command !== b.command) return false;
+  if (!envMatches(a.env, b.env)) return false;
   if (a.args.length !== b.args.length) return false;
   return a.args.every((value, index) => value === b.args[index]);
 }
@@ -114,6 +118,20 @@ async function writeMcpJson(path: string, root: Record<string, unknown>): Promis
   await rename(tmpPath, path);
 }
 
+function desiredEntry(spec: FortmesaServerSpec): CursorServerEntry {
+  const env = launchEnvOf(spec);
+  return { command: spec.command, args: [...spec.args], ...(env !== undefined ? { env: { ...env } } : {}) };
+}
+
+/** The entry this projector writes, as a pasteable fragment for the file it would edit (manual MCP configuration). Built by the same code `project()` writes with. */
+export function manualEntry(spec: FortmesaServerSpec): ManualEntry {
+  return {
+    file: cursorMcpJsonPath(),
+    format: 'json',
+    text: `${JSON.stringify({ mcpServers: { fortmesa: desiredEntry(spec) } }, null, 2)}\n`,
+  };
+}
+
 /**
  * Detect whether Cursor is plausibly installed on this machine: either its
  * config file already exists, or its config directory does (created by
@@ -142,7 +160,7 @@ export async function project(spec: FortmesaServerSpec, enabled: boolean): Promi
     const existingRaw = mcpServers.fortmesa;
 
     if (enabled) {
-      const desired: CursorServerEntry = { command: spec.command, args: [...spec.args] };
+      const desired = desiredEntry(spec);
       const existingEntry = isCursorServerEntry(existingRaw) ? existingRaw : undefined;
 
       if (existingEntry !== undefined && entriesEqual(existingEntry, desired)) {

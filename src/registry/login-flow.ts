@@ -42,13 +42,23 @@ export interface LoopbackLoginOptions {
  * open, and both pipes are ignored so a chatty launcher cannot write into
  * stdout.
  */
+/**
+ * The command that opens `url` in the default browser, without a shell. On
+ * Windows `cmd /c start` would split an OAuth URL at its first `&`, so the URL
+ * goes to `rundll32 url.dll,FileProtocolHandler` as one intact argument.
+ */
+export function browserCommand(os: NodeJS.Platform, url: string): { command: string; args: string[] } {
+  if (os === 'darwin') return { command: 'open', args: [url] };
+  if (os === 'win32') return { command: 'rundll32', args: ['url.dll,FileProtocolHandler', url] };
+  return { command: 'xdg-open', args: [url] };
+}
+
 export function openBrowser(url: string): boolean {
   // Headless boxes, CI, and the .mcpb build's own smoke test all need the
   // sign-in path exercised WITHOUT a browser window appearing.
   if (process.env.FMCODE_NO_BROWSER === 'true') return false;
 
-  const command = platform() === 'darwin' ? 'open' : platform() === 'win32' ? 'cmd' : 'xdg-open';
-  const args = platform() === 'win32' ? ['/c', 'start', '', url] : [url];
+  const { command, args } = browserCommand(platform(), url);
 
   try {
     const child = spawn(command, args, { detached: true, stdio: 'ignore' });

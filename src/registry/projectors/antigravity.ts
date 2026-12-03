@@ -2,7 +2,8 @@ import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { FortmesaServerSpec, ProjectorResult } from '../../shared/types.js';
+import { envMatches, launchEnvOf } from './launch-env.js';
+import type { FortmesaServerSpec, ManualEntry, ProjectorResult } from '../../shared/types.js';
 
 /**
  * Antigravity IDE projector (VSIX-PLAN.md §3.3 row 5; curriculum
@@ -142,6 +143,7 @@ function entryMatches(existing: unknown, desired: Readonly<Record<string, unknow
   if (!existingArgs.every((value, index) => value === desiredArgs[index])) return false;
 
   if ('disabled' in desired && existing.disabled !== desired.disabled) return false;
+  if ('env' in desired && !envMatches(existing.env, desired.env as Readonly<Record<string, string>>)) return false;
 
   return true;
 }
@@ -165,6 +167,20 @@ function entryMatches(existing: unknown, desired: Readonly<Record<string, unknow
  * untouched — this function only ever reads and reassigns the single
  * `mcpServers.fortmesa` key.
  */
+function baseEntry(spec: FortmesaServerSpec): Record<string, unknown> {
+  const env = launchEnvOf(spec);
+  return { command: spec.command, args: [...spec.args], ...(env !== undefined ? { env: { ...env } } : {}) };
+}
+
+/** The entry this projector writes, as a pasteable fragment for the file it would edit (manual MCP configuration). Built by the same code `project()` writes with. */
+export function manualEntry(spec: FortmesaServerSpec): ManualEntry {
+  return {
+    file: geminiConfigPath(),
+    format: 'json',
+    text: `${JSON.stringify({ mcpServers: { fortmesa: baseEntry(spec) } }, null, 2)}\n`,
+  };
+}
+
 export async function project(spec: FortmesaServerSpec, enabled: boolean): Promise<ProjectorResult> {
   const path = geminiConfigPath();
 
@@ -183,9 +199,8 @@ export async function project(spec: FortmesaServerSpec, enabled: boolean): Promi
   const existingMcpServers = fileData.mcpServers;
   const mcpServers = isRecord(existingMcpServers) ? { ...existingMcpServers } : {};
 
-  const desiredEntry: Record<string, unknown> = enabled
-    ? { command: spec.command, args: [...spec.args] }
-    : { command: spec.command, args: [...spec.args], disabled: true };
+  const base = baseEntry(spec);
+  const desiredEntry: Record<string, unknown> = enabled ? base : { ...base, disabled: true };
 
   const existingEntry = mcpServers.fortmesa;
   const existed = existingEntry !== undefined;

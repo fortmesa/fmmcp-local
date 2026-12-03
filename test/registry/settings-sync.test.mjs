@@ -64,6 +64,8 @@ function sampleConfig(overrides = {}) {
     logLevel: 'debug',
     disabledTools: ['grc_vulnerabilities_write'],
     documentsMode: 'network',
+    systemCertificates: true,
+    mcpConfiguration: 'manual',
     ...overrides,
   };
 }
@@ -119,6 +121,8 @@ test('schema-coverage guard: every top-level configSchema key in config.ts has a
     'ideSync',
     'logLevel',
     'scopeLock',
+    'systemCertificates',
+    'mcpConfiguration',
   ].sort();
   const knownExemptKeys = ['version'];
 
@@ -296,6 +300,12 @@ function applyUpdates(snapshot, updates) {
       case 'disabledTools':
         next.disabledTools = update.value;
         break;
+      case 'systemCertificates':
+        next.systemCertificates = update.value;
+        break;
+      case 'mcpConfiguration':
+        next.mcpConfiguration = update.value;
+        break;
       default:
         throw new Error(`applyUpdates: unrecognized diffSettingsUpdates key "${update.key}"`);
     }
@@ -344,4 +354,24 @@ test('loop-termination property: holds even for a single-field change', () => {
   const currentAfter = applyUpdates(current, forwardUpdates);
   const reverseUpdates = diffSettingsUpdates(desired, currentAfter);
   assert.deepEqual(reverseUpdates, []);
+});
+
+test('systemCertificates: a change differs, diffs to exactly that key, and round-trips', () => {
+  const current = snapshotFromConfig(sampleConfig({ systemCertificates: false }));
+  const desired = snapshotFromConfig(sampleConfig({ systemCertificates: true }));
+  assert.equal(configEquals(current, desired), false);
+  const updates = diffSettingsUpdates(current, desired);
+  assert.deepEqual(updates, [{ key: 'systemCertificates', value: true }]);
+  assert.equal(configFromSnapshot(desired).systemCertificates, true);
+  assert.deepEqual(diffSettingsUpdates(desired, applyUpdates(current, updates)), []);
+});
+
+test('mcpConfiguration: a change differs, diffs to exactly that key, and round-trips', () => {
+  const current = snapshotFromConfig(sampleConfig({ mcpConfiguration: 'auto' }));
+  const desired = snapshotFromConfig(sampleConfig({ mcpConfiguration: 'manual' }));
+  assert.equal(configEquals(current, desired), false);
+  const updates = diffSettingsUpdates(current, desired);
+  assert.deepEqual(updates, [{ key: 'mcpConfiguration', value: 'manual' }]);
+  assert.equal(configFromSnapshot(desired).mcpConfiguration, 'manual');
+  assert.deepEqual(diffSettingsUpdates(desired, applyUpdates(current, updates)), []);
 });

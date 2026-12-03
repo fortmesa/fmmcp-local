@@ -32,7 +32,7 @@ import { resolveOAuthProvider, type OAuthProvider } from '../registry/oauth-prov
 import { loopbackLogin } from '../registry/login-flow.js';
 import { buildAuthorizeUrl, exchangeCodeForToken, generatePkcePair } from '../registry/pkce.js';
 import { listAndCacheScopes, resolveAndCacheScopeMap } from '../registry/scope-resolve.js';
-import { summarizeSyncReport, syncAllTargets } from '../registry/sync.js';
+import { formatManualEntries, manualEntries, summarizeSyncReport, syncAllTargets } from '../registry/sync.js';
 
 /**
  * Entry point for the FortMesa Local MCP: the stdio proxy plus the
@@ -752,6 +752,11 @@ async function runSync(): Promise<void> {
     const config = await loadConfig();
     const results = await syncAllTargets(config, packageRoot(), log);
     process.stdout.write(`${summarizeSyncReport(results)}\n`);
+    if (config.mcpConfiguration === 'manual') {
+      // Manual MCP configuration: nothing was written; print what to paste where.
+      const entries = await manualEntries(config, packageRoot());
+      process.stdout.write(`\n${formatManualEntries(entries)}`);
+    }
     process.exitCode = results.some((result) => result.action === 'error') ? 1 : 0;
   } catch (error: unknown) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);

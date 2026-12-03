@@ -1,3 +1,66 @@
+## [2026-12-03] Release: FMDEV-1105-digest-import
+
+- User: Matthew Fisch + Claude Code (FMDEV-1105, FMDEV-1114)
+- Version: stamped from the release tag at publish
+- Commit: (this commit)
+- Risk (R³): Low. Release tooling only; the extension and CLI are unchanged.
+
+### Developer Notes
+
+- `.github/workflows/import.yml`: a `resolve` job finds the snapshot to import (the newest one built on the
+  current `main`, or a given package tag) and its registry digest, and shows them before the `import` job waits
+  for approval. Nobody pastes a digest.
+- `.github/workflows/import.yml`: an import can also be requested by the `import-request` label on an issue, from an
+  allowlisted account; the workflow reads no issue text and removes the label when it ends.
+
+## [2026-12-03] Release: FMDEV-1106-windows-codex
+
+- User: Matthew Fisch + Claude Code (FMDEV-1106)
+- Version: stamped from the release tag at publish (next public version after 0.9.163)
+- Commit: (this commit)
+- Risk (R³): Low. Linux and macOS launch entries are unchanged (specs); every new spec seen red. Windows is covered
+  by the `windows-latest` MCP smoke job (start, initialize, tools/list), green on PR #5.
+
+### What's New
+
+- **Saferoom works on Windows.** The MCP entry Saferoom writes for each client no longer points at a shell
+  script, which Windows cannot run ("not a valid Win32 application"). On Windows it starts the server with an
+  installed Node.js 22.15 or later, or with VS Code's own runtime when none is installed. Codex, Claude, Cursor,
+  Copilot and Antigravity all get the Windows entry.
+- **New setting: MCP configuration (Auto or Manual).** Auto, the default, keeps each client's `fortmesa` entry up
+  to date as before. Manual means Saferoom never writes or changes any client's MCP configuration; run
+  **FortMesa: Show MCP Configuration** to copy the exact entry for your system and each client.
+- **New setting: System certificates.** Saferoom trusts the certificates in your operating system's store, which
+  networks that inspect TLS traffic rely on; without it, sign-in or the MCP server fails with a certificate error.
+  On by default for Windows, off elsewhere; set it either way to override.
+- **Sign-in opens your browser on Windows without a command prompt window.**
+- **Node.js 22.15 or later is enough, on every system.** The requirement used to read Node.js 24. On Linux and
+  macOS, `node` on your `PATH` must be 22.15 or later; on Windows the extension still needs no Node.js of its own.
+  A current LTS release is recommended. Keep Node.js on the latest release of its line: Node.js 22.23.4 and
+  24.22.1 are the first releases that close CVE-2026-111497.
+
+### Developer Notes
+
+- `src/registry/launch-spec.ts`, `src/registry/windows-node.ts`: one launch spec per operating system; Windows
+  probes an installed `node.exe` (`MIN_NODE_VERSION` 22.15.0), else `process.execPath` with
+  `ELECTRON_RUN_AS_NODE=1`; `--use-system-ca` only where that Node accepts it, `NODE_USE_SYSTEM_CA=1` on the editor
+  runtime.
+- `fortmesa.mcpConfiguration` is read at sync time; Manual runs no projector (spec: zero file changes and zero CLI
+  calls for all five clients). `fortmesa.showMcpConfiguration` opens the per-client guidance.
+- `scripts/smoke/mcp-stdio-smoke.mjs` and the private `windows-smoke` job (stripped from public snapshots).
+- Two startup timing lines on stderr, for diagnosing slow starts.
+- **Node.js floor (FMDEV-1106, D3)**: `engines.node` is now `>=22.15.0` (was `>=24.0.0`), the same number as
+  `MIN_NODE_VERSION` and as the runtime of the oldest supported editor (VS Code 1.102 ships Node.js 22.15.1). The
+  Claude Desktop bundle's `compatibility.runtimes.node` follows it. Both esbuild bundles are built with
+  `--target=node22.15`; the output is byte-identical to the build without the flag. The lint rule
+  `n/no-unsupported-features/node-builtins` reads `engines.node`, so a built-in that Node.js 22.15 lacks now fails
+  lint; it names two built-ins (`readline/promises`, `ReadableStream`) that exist in every Node.js of the range and
+  only carried an "experimental" label on some. `test/scripts/node-support.test.mjs` holds the numbers together.
+  Evidence: no runtime dependency asks for more than Node.js 20; on Node.js 22.12.0 the MCP stdio smoke passes and
+  the unit suite passes 868 of 871 (1 skipped; 2 failures, neither a missing Node.js API: a sign-in listener test
+  that depends on test order, and the `vsce ls` packaging check). Not run: the unit suite on Node.js 22.15 itself,
+  and no CI job runs Node.js 22 on Linux yet.
+
 ## [2026-12-01] Release: FMDEV-921-scope-list-envelope
 
 - User: Matthew Fisch + Claude Code (FMDEV-921, FMDEV-4)

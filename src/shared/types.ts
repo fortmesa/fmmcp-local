@@ -60,10 +60,31 @@ export interface ProjectorResult {
 }
 
 /**
- * The canonical server spec every projector receives: command + args only.
- * Environment and scope live in config.json, never in a projected entry.
+ * The canonical server spec every projector receives: command + args, plus,
+ * on Windows only, the process variables the command needs in order to start.
+ * The FortMesa environment and scope live in config.json, never in a
+ * projected entry.
  */
 export interface FortmesaServerSpec {
   readonly command: string;
   readonly args: readonly string[];
+  /**
+   * Process environment variables the client must set when it spawns
+   * `command`. Absent on Linux and macOS. On Windows it carries
+   * `ELECTRON_RUN_AS_NODE` when `command` is the editor's own executable (see
+   * `src/registry/launch-spec.ts`). Never a credential, and never the FortMesa
+   * environment name.
+   */
+  readonly launchEnv?: Readonly<Record<string, string>>;
+}
+
+/**
+ * One client's MCP entry for the user to paste by hand (manual MCP
+ * configuration): the config file it belongs in on this machine, and a
+ * complete fragment for the `fortmesa` server only.
+ */
+export interface ManualEntry {
+  readonly file: string;
+  readonly format: 'toml' | 'json';
+  readonly text: string;
 }

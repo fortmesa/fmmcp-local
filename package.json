@@ -1,6 +1,6 @@
 {
   "name": "saferoom",
-  "version": "0.9.163",
+  "version": "0.9.164",
   "description": "Environment, scope, and credential management for the FortMesa MCP proxy — across Claude Code, VS Code, Cursor, Codex, and Antigravity.",
   "displayName": "FortMesa Saferoom",
   "publisher": "fortmesa",
@@ -25,7 +25,7 @@
     "workspace"
   ],
   "engines": {
-    "node": ">=24.0.0",
+    "node": ">=22.15.0",
     "vscode": "^1.102.0"
   },
   "packageManager": "yarn@4.17.0",
@@ -43,8 +43,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky",
-    "build:ext": "esbuild src/extension/extension.ts --bundle --platform=node --format=cjs --external:vscode --define:__FORTMESA_PROD_ONLY__=${FORTMESA_PROD_ONLY:-false} --outfile=dist-ext/extension.cjs --sourcemap",
-    "build:cli": "esbuild src/local-mcp/cli.ts --bundle --platform=node --format=cjs --define:__FORTMESA_PROD_ONLY__=${FORTMESA_PROD_ONLY:-false} --outfile=dist-ext/cli.cjs --sourcemap",
+    "build:ext": "esbuild src/extension/extension.ts --bundle --platform=node --target=node22.15 --format=cjs --external:vscode --define:__FORTMESA_PROD_ONLY__=${FORTMESA_PROD_ONLY:-false} --outfile=dist-ext/extension.cjs --sourcemap",
+    "build:cli": "esbuild src/local-mcp/cli.ts --bundle --platform=node --target=node22.15 --format=cjs --define:__FORTMESA_PROD_ONLY__=${FORTMESA_PROD_ONLY:-false} --outfile=dist-ext/cli.cjs --sourcemap",
     "package:ext": "yarn build && yarn build:ext && yarn build:cli && yarn build:mcpb && FORTMESA_PROD_ONLY=${FORTMESA_PROD_ONLY:-false} yarn verify:prod-strip && yarn notices:check && vsce package --no-dependencies --no-rewrite-relative-links -o \"FortMesa-Saferoom-$npm_package_version.vsix\"",
     "verify:prod-strip": "node scripts/verify-prod-strip.mjs",
     "package:ext:prod": "node scripts/package-prod.mjs",
@@ -105,6 +105,11 @@
       {
         "command": "fortmesa.syncNow",
         "title": "Sync Now",
+        "category": "FortMesa"
+      },
+      {
+        "command": "fortmesa.showMcpConfiguration",
+        "title": "Show MCP Configuration",
         "category": "FortMesa"
       },
       {
@@ -276,6 +281,29 @@
           ],
           "default": "local",
           "description": "Which implementation of the grc_documents_* tools is exposed to agents. Mirrors config.json's documentsMode."
+        },
+        "fortmesa.mcpConfiguration": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual"
+          ],
+          "enumDescriptions": [
+            "Saferoom writes and updates the fortmesa entry in each client it finds.",
+            "Saferoom never writes or changes any client's MCP configuration. You copy the entry yourself."
+          ],
+          "default": "auto",
+          "scope": "machine",
+          "description": "How MCP client configuration is kept. Auto: Saferoom writes and updates the fortmesa entry in each client it finds. Manual: Saferoom never writes or changes any client's MCP configuration; use \"FortMesa: Show MCP Configuration\" to copy the entry yourself."
+        },
+        "fortmesa.systemCertificates": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null,
+          "scope": "machine",
+          "description": "Trust the certificates in the operating system's store when connecting to FortMesa. Needed if your network inspects TLS traffic, otherwise sign-in or the MCP server fails with a certificate error. Not set: on for Windows, off elsewhere."
         },
         "fortmesa.logLevel": {
           "type": "string",

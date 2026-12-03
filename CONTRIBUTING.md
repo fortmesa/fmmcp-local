@@ -26,6 +26,11 @@ yarn install
 yarn test
 ```
 
+Use Node.js 24 to build and test this repository. The shipped extension and
+command-line tool run on Node.js 22.15 or later (`engines.node`), but the tools
+that build and test them need more (lint-staged 17 needs Node.js 22.22.1 or
+later), and CI runs Node.js 24.
+
 `yarn test` is the whole gate: format check, lint, a clean rebuild, then every
 suite. Run it before you open a pull request. CI runs `yarn lint`,
 `yarn type-check` and `yarn test:unit` as separate steps, so a green `yarn test`

@@ -64,6 +64,21 @@ const ideSyncSchema = z.object({
   copilot: z.boolean().default(true),
 });
 
+/**
+ * The default for `systemCertificates`: on for Windows, off elsewhere (PO ruling D1, 3 Dec 2026, FMDEV-1106).
+ * Windows networks that inspect TLS put their certificate authority in the Windows store, and VS Code and
+ * browsers already trust it; without this, sign-in fails there before the user can find the setting.
+ */
+export function defaultSystemCertificates(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32';
+}
+
+/** {@link defaultSystemCertificates} for this machine. */
+export const DEFAULT_SYSTEM_CERTIFICATES = defaultSystemCertificates();
+
+/** The default for `mcpConfiguration`. */
+export const DEFAULT_MCP_CONFIGURATION = 'auto';
+
 const logLevelSchema = z.enum(['debug', 'info', 'warn', 'error']);
 
 const configSchema = z.object({
@@ -90,6 +105,21 @@ const configSchema = z.object({
    * which is the behaviour every release before 0.7.9 hard-coded.
    */
   documentsMode: z.enum(['local', 'network']).default(DEFAULT_DOCUMENTS_MODE),
+  /**
+   * Trust the certificates in the operating system's store when the local
+   * MCP server connects (`launch-spec.ts`): for networks that inspect TLS.
+   * `.default()` so a config.json written before this field existed keeps
+   * loading, and is not rewritten just because the key is missing.
+   */
+  systemCertificates: z.boolean().default(DEFAULT_SYSTEM_CERTIFICATES),
+  /**
+   * Whether Saferoom writes client MCP configuration files at all
+   * (`sync.ts`): `auto` writes and updates the `fortmesa` entry in each
+   * client it finds; `manual` never writes or changes any of them, and the
+   * user copies the entry by hand. `.default()` for the same reason as the
+   * fields above.
+   */
+  mcpConfiguration: z.enum(['auto', 'manual']).default(DEFAULT_MCP_CONFIGURATION),
 });
 
 export type Config = z.infer<typeof configSchema>;
@@ -103,6 +133,8 @@ const DEFAULT_CONFIG: Config = {
   logLevel: 'info',
   disabledTools: [],
   documentsMode: DEFAULT_DOCUMENTS_MODE,
+  systemCertificates: DEFAULT_SYSTEM_CERTIFICATES,
+  mcpConfiguration: DEFAULT_MCP_CONFIGURATION,
 };
 
 /**
@@ -226,11 +258,9 @@ function salvageIdeSync(raw: unknown, warnings: string[]): Config['ideSync'] {
 }
 
 /** Parse one top-level field with its own schema, or take its default and say so. */
-function salvageField<K extends 'activeEnv' | 'logLevel' | 'disabledTools' | 'documentsMode'>(
-  key: K,
-  raw: Record<string, unknown>,
-  warnings: string[],
-): Config[K] {
+function salvageField<
+  K extends 'activeEnv' | 'logLevel' | 'disabledTools' | 'documentsMode' | 'systemCertificates' | 'mcpConfiguration',
+>(key: K, raw: Record<string, unknown>, warnings: string[]): Config[K] {
   const result = configSchema.shape[key].safeParse(raw[key]);
   if (result.success) return result.data as Config[K];
   const fallback = DEFAULT_CONFIG[key];
@@ -272,6 +302,8 @@ function parseConfig(raw: string, path: string): ConfigLoadResult {
     logLevel: salvageField('logLevel', parsed, warnings),
     disabledTools: salvageField('disabledTools', parsed, warnings),
     documentsMode: salvageField('documentsMode', parsed, warnings),
+    systemCertificates: salvageField('systemCertificates', parsed, warnings),
+    mcpConfiguration: salvageField('mcpConfiguration', parsed, warnings),
   };
   return { config: configSchema.parse(salvaged), warnings };
 }

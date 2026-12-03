@@ -24,6 +24,21 @@ import type { Logger } from './logger.js';
 export interface ServerSpec {
   readonly command: string;
   readonly args: string[];
+  /** Extra environment for the server process; set only on Windows (see `../registry/launch-spec.ts`). */
+  readonly launchEnv?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Build the `McpStdioServerDefinition` for a spec. The env argument is passed
+ * only when the spec carries one, so every other host keeps the exact
+ * three-argument call it always made. `ctor` is injectable for specs.
+ */
+export function buildStdioDefinition<T>(
+  ctor: new (label: string, command: string, args: string[], env?: Record<string, string>) => T,
+  spec: ServerSpec,
+): T {
+  if (spec.launchEnv === undefined) return new ctor('FortMesa', spec.command, spec.args);
+  return new ctor('FortMesa', spec.command, spec.args, { ...spec.launchEnv });
 }
 
 export interface McpProviderHandle {
@@ -67,7 +82,7 @@ function resolveRegisterFn(
  *
  * `getServerSpec` is called fresh on every `provideMcpServerDefinitions`
  * invocation. That's cheap and deliberate: the spec is static per
- * VSIX-PLAN.md §3.3 (a fixed `launch-mcp.sh`, no args), so there is nothing
+ * VSIX-PLAN.md §3.3 (resolved once per activation, see `../registry/launch-spec.ts`), so there is nothing
  * to cache and no risk of ever serving a stale value — except the
  * `ideSync.vscode` on/off decision itself, which the caller re-evaluates
  * fresh from its own tracked config on every call too (see `extension.ts`).
@@ -100,7 +115,7 @@ export function registerMcpProvider(
     provideMcpServerDefinitions: () => {
       const spec = getServerSpec();
       if (spec === undefined) return [];
-      return [new vscode.McpStdioServerDefinition('FortMesa', spec.command, spec.args)];
+      return [buildStdioDefinition(vscode.McpStdioServerDefinition, spec)];
     },
   };
 

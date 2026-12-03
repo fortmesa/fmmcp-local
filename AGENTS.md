@@ -183,6 +183,9 @@ gateway.
 
 ### Release artifacts (agents MUST follow)
 
+**The release process** (stages, who does each step, what each checks) is `RELEASING.md` in the private
+repository. Read it before any release step.
+
 **Nothing built is committed.** This repo uses no Git LFS. The `.vsix`,
 `.tgz`, and `.mcpb` are git-ignored and go out through the releases page, so
 version control holds only the source they are built from.

@@ -1,11 +1,13 @@
-import { join } from 'node:path';
+import { processLaunchContext, resolveLaunchSpec, type LaunchContext } from './launch-spec.js';
+import { agentName } from './agent-status.js';
+import { findWindowsNode } from './windows-node.js';
 import type { Config } from './config.js';
 import * as claude from './projectors/claude.js';
 import * as cursor from './projectors/cursor.js';
 import * as codex from './projectors/codex.js';
 import * as antigravity from './projectors/antigravity.js';
 import * as copilot from './projectors/copilot.js';
-import type { FortmesaServerSpec, ProjectorResult } from '../shared/types.js';
+import type { FortmesaServerSpec, ManualEntry, ProjectorResult } from '../shared/types.js';
 
 export type { FortmesaServerSpec, ProjectorResult };
 
@@ -37,6 +39,7 @@ type FileSyncTarget = 'claude' | 'cursor' | 'codex' | 'antigravity' | 'copilot';
 interface FileProjectorModule {
   detect(): Promise<boolean>;
   project(spec: FortmesaServerSpec, enabled: boolean): Promise<ProjectorResult>;
+  manualEntry(spec: FortmesaServerSpec): ManualEntry;
 }
 
 interface FileProjectorEntry {
@@ -127,7 +130,9 @@ function noteOrDetail(result: ProjectorResult): string {
  * `repoRoot` is supplied by the caller rather than guessed here (the CLI
  * passes its own package root; a future extension caller passes its install
  * directory or a configured path) — this module has no opinion on where it
- * is running from.
+ * is running from. The launch spec itself (`launch-mcp.sh` on Linux and
+ * macOS, the runtime plus the CLI entry on Windows) comes from
+ * `./launch-spec.ts`.
  *
  * The four targets touch entirely disjoint files, so they run concurrently
  * via `Promise.all`; each one's outcome (including a caught error) is always
@@ -138,16 +143,79 @@ export async function syncAllTargets(
   config: Config,
   repoRoot: string,
   log: (msg: string) => void,
+  launchContext?: LaunchContext,
 ): Promise<ProjectorResult[]> {
-  const spec: FortmesaServerSpec = { command: join(repoRoot, 'launch-mcp.sh'), args: [] };
-
-  const results = await Promise.all(FILE_PROJECTORS.map((entry) => runOneTarget(entry, spec, config)));
+  // Manual MCP configuration: no projector runs at all. No detect(), no
+  // project(), no opt-out removal, no CLI call, no Node probe.
+  let results: ProjectorResult[];
+  if (config.mcpConfiguration === 'manual') {
+    results = FILE_PROJECTORS.map((entry) => manualSkippedResult(entry.target));
+  } else {
+    const spec = await specFor(config, repoRoot, launchContext);
+    results = await Promise.all(FILE_PROJECTORS.map((entry) => runOneTarget(entry, spec, config)));
+  }
 
   for (const result of results) {
     log(`${result.target}: ${result.action} — ${noteOrDetail(result)}`);
   }
 
   return results;
+}
+
+/**
+ * The launch spec a sync pass writes. `launchContext` lets a spec (or a
+ * caller that already probed) supply the context; `systemCertificates` from
+ * the config always wins over the context's own `systemCa`.
+ */
+async function specFor(config: Config, repoRoot: string, launchContext?: LaunchContext): Promise<FortmesaServerSpec> {
+  if (launchContext !== undefined) {
+    return resolveLaunchSpec({ ...launchContext, systemCa: config.systemCertificates });
+  }
+  // Windows prefers an installed Node.js; no probe runs anywhere else.
+  const node = process.platform === 'win32' ? await findWindowsNode() : undefined;
+  return resolveLaunchSpec(processLaunchContext(repoRoot, undefined, { node, systemCa: config.systemCertificates }));
+}
+
+/** The user-facing name of the command that shows the entries to paste by hand. */
+export const SHOW_MCP_CONFIGURATION_TITLE = 'FortMesa: Show MCP Configuration';
+
+function manualSkippedResult(target: FileSyncTarget): ProjectorResult {
+  return {
+    target,
+    action: 'skipped',
+    detail: `manual MCP configuration: nothing was written. Run "${SHOW_MCP_CONFIGURATION_TITLE}" to copy the entry for this client.`,
+    restartNote: 'not applicable — nothing was changed',
+  };
+}
+
+/** One client's entry to paste by hand. */
+export interface ManualTargetEntry extends ManualEntry {
+  readonly target: FileSyncTarget;
+  readonly label: string;
+}
+
+/**
+ * The entry each client would get, for manual MCP configuration: the same
+ * spec {@link syncAllTargets} would write (same launch context, Windows Node
+ * probe and `systemCertificates`), built by each projector's own entry code.
+ * Never writes. Same order as the sync report.
+ */
+export async function manualEntries(
+  config: Config,
+  repoRoot: string,
+  launchContext?: LaunchContext,
+): Promise<ManualTargetEntry[]> {
+  const spec = await specFor(config, repoRoot, launchContext);
+  return FILE_PROJECTORS.map((entry) => ({
+    target: entry.target,
+    label: agentName(entry.target),
+    ...entry.module.manualEntry(spec),
+  }));
+}
+
+/** Every entry as one plain-text document: each under a heading line naming the client and its file. */
+export function formatManualEntries(entries: readonly ManualTargetEntry[]): string {
+  return entries.map((entry) => `# ${entry.label}: ${entry.file}\n\n${entry.text.trimEnd()}\n`).join('\n');
 }
 
 /**

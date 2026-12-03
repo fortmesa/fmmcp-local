@@ -1,5 +1,12 @@
 import * as vscode from 'vscode';
-import { loadConfig, saveConfig, watchConfig, type Config } from '../registry/config.js';
+import {
+  DEFAULT_MCP_CONFIGURATION,
+  DEFAULT_SYSTEM_CERTIFICATES,
+  loadConfig,
+  saveConfig,
+  watchConfig,
+  type Config,
+} from '../registry/config.js';
 import { DEFAULT_DOCUMENTS_MODE } from '../registry/documents-mode.js';
 import type { Logger } from './logger.js';
 import { errorMessage } from './logger.js';
@@ -45,6 +52,8 @@ export interface FortmesaSettingsSnapshot {
   readonly logLevel: Config['logLevel'];
   readonly disabledTools: readonly string[];
   readonly documentsMode: Config['documentsMode'];
+  readonly systemCertificates: boolean;
+  readonly mcpConfiguration: Config['mcpConfiguration'];
 }
 
 /** Project a `Config` (the `config.json` shape) down to the shared snapshot shape. */
@@ -63,6 +72,8 @@ export function snapshotFromConfig(config: Config): FortmesaSettingsSnapshot {
     logLevel: config.logLevel,
     disabledTools: config.disabledTools,
     documentsMode: config.documentsMode,
+    systemCertificates: config.systemCertificates,
+    mcpConfiguration: config.mcpConfiguration,
   };
 }
 
@@ -84,6 +95,8 @@ export function configFromSnapshot(snapshot: FortmesaSettingsSnapshot): Config {
     logLevel: snapshot.logLevel,
     disabledTools: [...snapshot.disabledTools],
     documentsMode: snapshot.documentsMode,
+    systemCertificates: snapshot.systemCertificates,
+    mcpConfiguration: snapshot.mcpConfiguration,
   };
 }
 
@@ -129,12 +142,23 @@ export function configEquals(a: FortmesaSettingsSnapshot, b: FortmesaSettingsSna
     a.ideSyncCopilot === b.ideSyncCopilot &&
     a.logLevel === b.logLevel &&
     stringArraysEqual(a.disabledTools, b.disabledTools) &&
-    a.documentsMode === b.documentsMode
+    a.documentsMode === b.documentsMode &&
+    a.systemCertificates === b.systemCertificates &&
+    a.mcpConfiguration === b.mcpConfiguration
   );
 }
 
 function readVscodeSettings(): FortmesaSettingsSnapshot {
-  const settings = vscode.workspace.getConfiguration(CONFIG_SECTION);
+  return snapshotFromSettings(vscode.workspace.getConfiguration(CONFIG_SECTION));
+}
+
+/** The `get` half of a `vscode.WorkspaceConfiguration`; a plain object in specs. */
+export interface SettingsReader {
+  get<T>(section: string, defaultValue: T): T;
+}
+
+/** The settings snapshot read through {@link SettingsReader}; pure, so specs can call it. */
+export function snapshotFromSettings(settings: SettingsReader): FortmesaSettingsSnapshot {
   return {
     activeEnv: settings.get<string>('activeEnv', 'sandbox'),
     environments: settings.get<Config['environments']>('environments', {}),
@@ -149,6 +173,9 @@ function readVscodeSettings(): FortmesaSettingsSnapshot {
     logLevel: settings.get<Config['logLevel']>('logLevel', 'info'),
     disabledTools: settings.get<string[]>('disabledTools', []),
     documentsMode: settings.get<Config['documentsMode']>('documentsMode', DEFAULT_DOCUMENTS_MODE),
+    // package.json declares no default (null) so that the default can depend on the OS.
+    systemCertificates: settings.get<boolean | null>('systemCertificates', null) ?? DEFAULT_SYSTEM_CERTIFICATES,
+    mcpConfiguration: settings.get<Config['mcpConfiguration']>('mcpConfiguration', DEFAULT_MCP_CONFIGURATION),
   };
 }
 
@@ -208,6 +235,12 @@ export function diffSettingsUpdates(
   }
   if (currentSettings.documentsMode !== desired.documentsMode) {
     updates.push({ key: 'documentsMode', value: desired.documentsMode });
+  }
+  if (currentSettings.systemCertificates !== desired.systemCertificates) {
+    updates.push({ key: 'systemCertificates', value: desired.systemCertificates });
+  }
+  if (currentSettings.mcpConfiguration !== desired.mcpConfiguration) {
+    updates.push({ key: 'mcpConfiguration', value: desired.mcpConfiguration });
   }
 
   return updates;

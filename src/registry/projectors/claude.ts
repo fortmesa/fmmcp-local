@@ -5,7 +5,8 @@ import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import type { FortmesaServerSpec, ProjectorResult } from '../../shared/types.js';
+import type { FortmesaServerSpec, ManualEntry, ProjectorResult } from '../../shared/types.js';
+import { launchEnvOf } from './launch-env.js';
 
 /**
  * Claude Code IDE projector (VSIX-PLAN.md §3.3 row 1; curriculum
@@ -105,7 +106,22 @@ function entriesEqual(a: ClaudeServerEntry, b: ClaudeServerEntry): boolean {
 }
 
 function buildDesiredEntry(spec: FortmesaServerSpec): ClaudeServerEntry {
-  return { type: 'stdio', command: spec.command, args: [...spec.args], env: {} };
+  const env = launchEnvOf(spec);
+  return { type: 'stdio', command: spec.command, args: [...spec.args], env: env !== undefined ? { ...env } : {} };
+}
+
+/**
+ * The entry this projector writes, as a pasteable fragment for the file it
+ * would edit (manual MCP configuration). Built by the same code `project()`
+ * writes with. The fragment is the user-scope `mcpServers` map of
+ * `~/.claude.json`.
+ */
+export function manualEntry(spec: FortmesaServerSpec): ManualEntry {
+  return {
+    file: claudeJsonPath(),
+    format: 'json',
+    text: `${JSON.stringify({ mcpServers: { [SERVER_NAME]: buildDesiredEntry(spec) } }, null, 2)}\n`,
+  };
 }
 
 async function pathExists(path: string): Promise<boolean> {
