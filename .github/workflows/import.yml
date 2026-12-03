@@ -36,17 +36,30 @@ on:
         required: false
         default: ''
         type: string
+  # The swarm requests an import by putting the `import-request` label on the pinned
+  # "Import requests" issue (PO ruling 3 Dec 2026). Only the label name, the actor and
+  # the issue NUMBER are read; issue text never is (it is public, anyone can write it).
+  issues:
+    types: [labeled]
 
 permissions: {}
 
+# One import runs and one waits. A label event for any other label gets a group of its
+# own, so it can never displace a waiting import request.
 concurrency:
-  group: import
+  group: ${{ (github.event_name != 'issues' || github.event.label.name == 'import-request') && 'import' || format('import-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   resolve:
     name: Find the snapshot and its registry digest
-    if: github.repository == 'fortmesa/fmmcp-local' && github.ref == 'refs/heads/main'
+    # A label request counts only for `import-request`, put on by an allowlisted login
+    # (the swarm's, or a CP account). The CP approval in `import` still gates the push.
+    if: >-
+      github.repository == 'fortmesa/fmmcp-local' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.label.name == 'import-request' &&
+      contains(fromJSON('["matthewfisch","mfcp-fortmesa","ds-fortmesa"]'), github.actor)))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -241,3 +254,26 @@ jobs:
             echo ""
             echo "**Prod is CP-initiated:** a CP account runs Actions -> Release -> Run workflow, with \"Use workflow from\" set to tag \`${TAG}\`."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Takes the label off again, whatever happened, so the next request is a fresh
+  # `labeled` event. The only job that may write to issues, and it reads no issue text.
+  unlabel:
+    name: Remove the import-request label
+    needs: [resolve, import]
+    if: >-
+      always() && github.event_name == 'issues' && github.event.label.name == 'import-request' &&
+      github.repository == 'fortmesa/fmmcp-local'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      issues: write # remove one label from the request issue
+    steps:
+      - name: Remove the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          [[ "$ISSUE" =~ ^[0-9]+$ ]] || { echo "FATAL - bad issue number"; exit 1; }
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${ISSUE}/labels/import-request" >/dev/null ||
+            echo "label already gone"
