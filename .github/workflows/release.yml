@@ -40,13 +40,20 @@ name: Release
 # PROD IS CP-INITIATED ONLY (PO ruling 2 Dec 2026, FMDEV-1082; design FMDEV-1075).
 # A release starts only when a CP account (mfcp-fortmesa or ds-fortmesa) runs this
 # workflow by hand on a vMAJOR.MINOR.PATCH tag: Actions -> Release -> Run workflow
-# -> "Use workflow from" the tag. There is no push trigger, so no tag push starts a
+# -> "Use workflow from" the tag, and the same version typed in the required
+# `version` box (FMDEV-1115). There is no push trigger, so no tag push starts a
 # release: not the PO's hand push, and not import.yml's push with GITHUB_TOKEN
-# (FMDEV-1081), which stops after pushing `main` and the tag. The `install` guard
-# below refuses any other ref or actor, and the `publish` environment (CP-only
-# reviewers) gates both publish jobs.
+# (FMDEV-1081), which stops after pushing `main` and the tag. The `install` job
+# runs for a CP account only, and its first step FAILS, with a message, on any ref
+# but that tag (a run left on `main` by mistake stops there). The `publish`
+# environment (CP-only reviewers) gates both publish jobs.
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 0.9.164. Also set "Use workflow from" to Tags -> v<version>.'
+        required: true
+        type: string
 
 # Read-only at the workflow level; every job below restates its own block.
 # GitHub REPLACES this default rather than merging with it, so a job that
@@ -65,18 +72,32 @@ jobs:
   install:
     name: Install
     # Public repo only (FMDEV-519): the private repo carries this file too, and
-    # nothing there may cut a GitHub Release or publish. A v* tag ref only, so a
-    # dispatch on a branch cuts nothing. A CP account only (FMDEV-1082):
-    # triggering_actor is whoever started this run, re-runs included. Every other
-    # job needs this one, so they all skip with it.
+    # nothing there may cut a GitHub Release or publish. A CP account only
+    # (FMDEV-1082): triggering_actor is whoever started this run, re-runs included.
+    # The ref is checked by the first step, so a wrong ref fails with a message
+    # instead of skipping silently (FMDEV-1115). Every other job needs this one, so
+    # they all stop with it.
     if: >-
       github.repository == 'fortmesa/fmmcp-local' &&
-      startsWith(github.ref, 'refs/tags/v') &&
       contains(fromJSON('["mfcp-fortmesa","ds-fortmesa"]'), github.triggering_actor)
     runs-on: ubuntu-slim
     permissions:
       contents: read
     steps:
+      - name: Refuse anything but the tag of the requested version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'${VERSION}' is not a version. Type it as MAJOR.MINOR.PATCH, e.g. 0.9.164."
+            exit 1
+          fi
+          if ! [[ "$GITHUB_REF" == "refs/tags/v${VERSION}" ]]; then
+            echo "::error::Release runs only on tag v${VERSION}, and this run is on ${GITHUB_REF}. Nothing was built or published. Run it again with \"Use workflow from\" set to Tags -> v${VERSION}."
+            exit 1
+          fi
+          echo "Releasing v${VERSION} from ${GITHUB_REF}."
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false # don't leave a git credential for a malicious postinstall to scrape

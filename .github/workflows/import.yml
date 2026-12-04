@@ -55,11 +55,13 @@ jobs:
     name: Find the snapshot and its registry digest
     # A label request counts only for `import-request`, put on by an allowlisted login
     # (the swarm's, or a CP account). The CP approval in `import` still gates the push.
+    # triggering_actor, not actor: on a re-run `actor` stays whoever labelled the issue,
+    # so another writer's re-run would otherwise ride an allowed request.
     if: >-
       github.repository == 'fortmesa/fmmcp-local' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issues' && github.event.label.name == 'import-request' &&
-      contains(fromJSON('["matthewfisch","mfcp-fortmesa","ds-fortmesa"]'), github.actor)))
+      contains(fromJSON('["matthewfisch","mfcp-fortmesa","ds-fortmesa"]'), github.triggering_actor)))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
