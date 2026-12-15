@@ -14,14 +14,14 @@ import {
   isSettingsSectionId,
 } from '../../dist/registry/settings-sections.js';
 
-test('the PO order, exactly: Agents, Tools, Data region, Identity, Scope', () => {
+test('the PO order, exactly: Agents, Tools, Data region, Identity, Scope, then Advanced (settings parity, 4 Dec)', () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((section) => section.id),
-    ['agents', 'tools', 'dataRegion', 'identity', 'scope'],
+    ['agents', 'tools', 'dataRegion', 'identity', 'scope', 'advanced'],
   );
   assert.deepEqual(
     SETTINGS_SECTIONS.map((section) => section.title),
-    ['Agents', 'Tools', 'Data region', 'Identity', 'Scope'],
+    ['Agents', 'Tools', 'Data region', 'Identity', 'Scope', 'Advanced'],
   );
 });
 
@@ -40,6 +40,7 @@ test('a machine with no memory gets the defaults', () => {
       ['dataRegion', false],
       ['identity', false],
       ['scope', false],
+      ['advanced', false],
     ],
   );
 });
@@ -65,7 +66,7 @@ test('junk memory falls back to the DEFAULT, never to "closed"', () => {
 
 test('toggling writes back every known id and no unknown ones, so old keys do not accumulate', () => {
   const next = withSectionOpen(resolveSettingsSections({ legacySection: true }), 'scope', true);
-  assert.deepEqual(Object.keys(next).sort(), ['agents', 'dataRegion', 'identity', 'scope', 'tools']);
+  assert.deepEqual(Object.keys(next).sort(), ['advanced', 'agents', 'dataRegion', 'identity', 'scope', 'tools']);
   assert.equal(next.scope, true);
   assert.equal(next.agents, true, 'toggling one section must not disturb the others');
 });

@@ -279,3 +279,10 @@ From 2026-10-19: file every NEW issue in Jira project **FMDEV** with component `
 - **Visibility**: This repo may become public for transparency — no secrets, no server-side logic
 - **Zero Schemas**: The Local MCP holds no tool schemas — it is a pure JWT-authenticated proxy
 - **Package Manager**: Yarn Berry (per workspace standard)
+- **Settings parity** (PO, 4 Dec 2026, FMDEV-1120): every setting is on both surfaces, VS Code Settings (`package.json` `contributes.configuration`) and the Saferoom Settings screen (`src/extension/saferoom-settings.ts`). A new setting needs, in the same change:
+  - its row in `src/registry/settings-surface.ts` (screen section and control id);
+  - its control inside that section's markup;
+  - a `markdownDescription` that links to that section (`command:fortmesa.openSaferoomSettings?{"section":…}`, URI-encoded);
+  - for an enum, the same choices and words on the screen as in `enumDescriptions`.
+
+  `test/registry/settings-parity.test.mjs` fails on any setting that is on one surface only. Things that are not settings (an access token, which sections are open) stay off both lists.

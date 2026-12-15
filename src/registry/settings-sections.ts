@@ -22,7 +22,7 @@
  * `vscode`-free on purpose (VSIX-PLAN.md §3.1).
  */
 
-export type SettingsSectionId = 'agents' | 'tools' | 'dataRegion' | 'identity' | 'scope';
+export type SettingsSectionId = 'agents' | 'tools' | 'dataRegion' | 'identity' | 'scope' | 'advanced';
 
 export interface SettingsSectionSpec {
   readonly id: SettingsSectionId;
@@ -37,6 +37,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
   { id: 'dataRegion', title: 'Data region', defaultOpen: false },
   { id: 'identity', title: 'Identity', defaultOpen: false },
   { id: 'scope', title: 'Scope', defaultOpen: false },
+  // Settings parity (PO, 4 Dec 2026): the settings no other section owns.
+  { id: 'advanced', title: 'Advanced', defaultOpen: false },
 ];
 
 /** The `globalState` key the per-machine open/closed memory is stored under. */

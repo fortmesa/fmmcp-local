@@ -112,15 +112,15 @@ test('credentials.json is still NOT watched — the event exists so it need not 
 
 // ── Settings sections ────────────────────────────────────────────────────
 
-test('the settings panel renders five disclosures in the PO order', async () => {
+test('the settings panel renders six disclosures: the PO order, then Advanced (settings parity, FMDEV-1120)', async () => {
   const src = await read('../../dist/extension/saferoom-settings.js');
   const order = [...src.matchAll(/data-toggle="([a-zA-Z]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(order, ['agents', 'tools', 'dataRegion', 'identity', 'scope']);
+  assert.deepEqual(order, ['agents', 'tools', 'dataRegion', 'identity', 'scope', 'advanced']);
 });
 
 test('each disclosure is a real button with aria-expanded and aria-controls', async () => {
   const src = await read('../../dist/extension/saferoom-settings.js');
-  for (const id of ['agents', 'tools', 'dataRegion', 'identity', 'scope']) {
+  for (const id of ['agents', 'tools', 'dataRegion', 'identity', 'scope', 'advanced']) {
     assert.match(src, new RegExp(`aria-controls="body-${id}"`), `${id} has no aria-controls`);
     assert.match(src, new RegExp(`id="body-${id}"`), `${id} has no region to control`);
   }

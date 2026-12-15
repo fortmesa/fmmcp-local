@@ -1,3 +1,82 @@
+## [2026-12-14] Release: fmdev-1165-marketplace-oidc
+
+- User: Danny Swett + Claude Code (FMDEV-1165)
+- Commit: (this commit)
+- Risk (R3): Low. The Marketplace job changes how it signs in. If its token exchange fails, that job fails alone: the
+  GitHub release and Open VSX don't depend on it, and Release can be re-run on the same tag once the policy is fixed.
+  The release job's `vsce package` and the vsce that ovsx loads also move to 4.1.1, but only vsce's `main.js`,
+  `oidc.js` and `util.js` differ from 4.0.0 (plus a new `ciProvider.js`); `package.js` is unchanged.
+
+### Internal
+
+- The VS Code Marketplace job publishes through Marketplace trusted publishing. `vsce publish --oidc` trades the run's
+  GitHub OIDC token under the fortmesa publisher's "fmmcp-local release" policy. The Azure sign-in and profile-id
+  steps are gone, and the job no longer reads `AZURE_CLIENT_ID` or `AZURE_TENANT_ID`.
+- `@vscode/vsce` and the `ovsx/@vscode/vsce` resolution move from ^4.0.0 to ^4.1.1, and vsce-sign moves to 2.1.1
+  with them. 4.0.0 sends the OIDC token to the Marketplace as `Bearer`; 4.1.1 sends it as `FederatedToken`.
+- RELEASING.md section 2 and its troubleshooting table name the Marketplace policy instead of the Entra credential.
+- `.agent/GITHUB-MIGRATION.md` D8 no longer says the Marketplace goes through Entra.
+
+## [2026-12-07] Release: FMDEV-1148-po-ship-steps
+
+- User: Matthew Fisch + Claude Code (FMDEV-1148)
+- Commit: (this commit)
+- Risk (R³): Low. Docs only (RELEASING.md, internal and stripped from public snapshots).
+
+### Internal
+
+- RELEASING.md §3a: a fixed "PO steps for this ship" block that every fmmcp-local READY report carries, so MAIN can
+  put it on the Action Plan. Until the label trigger is set up (FMDEV-1148, backlogged by the PO 7 Dec), a CP account
+  starts each import by hand; §3 and §9 say so.
+
+## [2026-12-04] Release: FMDEV-1120-settings-parity
+
+- User: Matthew Fisch + Claude Code (FMDEV-1120)
+- Version: stamped from the release tag at publish
+- Commit: (this commit)
+- Risk (R³): Low. Settings screen and setting descriptions only; every new control writes the same config.json
+  field that VS Code Settings already wrote.
+
+### User-facing
+
+- Settings: MCP configuration (Auto or Manual) is now on the Agents section. In Manual, a note says the switches
+  below change nothing and links to the MCP configuration to copy.
+- Settings: a new Advanced section has System certificates (showing this computer's default) and Log level.
+- Settings: Scope has a "Choose accessible scopes…" button.
+- Settings: a link at the top opens VS Code Settings filtered to Saferoom, and each Saferoom setting in VS Code
+  Settings links back to its section of this screen.
+
+### Developer Notes
+
+- `src/registry/settings-surface.ts` maps every setting to its screen section and control. The spec
+  `test/registry/settings-parity.test.mjs` fails when a setting is on one surface only (rule in AGENTS.md).
+
+## [2026-12-04] Release: FMDEV-1115-import-triggering-actor
+
+- User: Matthew Fisch + Claude Code (FMDEV-1115)
+- Version: stamped from the release tag at publish
+- Commit: (this commit)
+- Risk (R³): Low. Release tooling only; the extension and CLI are unchanged.
+
+### Developer Notes
+
+- `.github/workflows/import.yml`: the label request's allowlist checks `github.triggering_actor`, so a re-run by
+  another writer no longer passes on the first run's actor. RELEASING.md states the rule, and that the `import` and
+  `publish` environments keep the CP required reviewers.
+
+## [2026-12-04] Release: FMDEV-1115-release-guard
+
+- User: Matthew Fisch + Claude Code (FMDEV-1115)
+- Version: stamped from the release tag at publish
+- Commit: (this commit)
+- Risk (R³): Low. Release tooling only; the extension and CLI are unchanged.
+
+### Developer Notes
+
+- `.github/workflows/release.yml`: the version to release is a required input, and the first step fails with a
+  plain message unless the run is on exactly that tag. A run left on `main` now stops with an error instead of
+  showing every job skipped.
+
 ## [2026-12-03] Release: FMDEV-1105-digest-import
 
 - User: Matthew Fisch + Claude Code (FMDEV-1105, FMDEV-1114)

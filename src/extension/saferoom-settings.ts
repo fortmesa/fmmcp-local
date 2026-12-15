@@ -3,7 +3,14 @@ import * as vscode from 'vscode';
 import type { Client } from '@modelcontextprotocol/client';
 import { resolveCredentials } from '../local-mcp/auth/token-provider.js';
 import { connectGateway } from '../local-mcp/proxy.js';
-import { addCustomServer, loadConfig, removeCustomServer, saveConfig, type Config } from '../registry/config.js';
+import {
+  addCustomServer,
+  DEFAULT_SYSTEM_CERTIFICATES,
+  loadConfig,
+  removeCustomServer,
+  saveConfig,
+  type Config,
+} from '../registry/config.js';
 import {
   decodeJwtExpiry,
   decodeJwtSubject,
@@ -49,6 +56,13 @@ import { submitAccessToken } from './auth-commands.js';
 import { detectCapabilities } from './fork-detect.js';
 import { errorMessage, type Logger } from './logger.js';
 import { IDE_SYNC_TARGETS, setIdeSyncTarget, type IdeSyncTarget } from './ide-sync-commands.js';
+import {
+  LOG_LEVEL_OPTIONS,
+  MCP_CONFIGURATION_OPTIONS,
+  VSCODE_SETTINGS_QUERY,
+  systemCertificatesNote,
+  type SettingOption,
+} from '../registry/settings-surface.js';
 
 /**
  * "Settings" (UX-ROUND-2-PLAN.md W10, D-U6/D-U8) — the bespoke webview panel
@@ -80,6 +94,10 @@ import { IDE_SYNC_TARGETS, setIdeSyncTarget, type IdeSyncTarget } from './ide-sy
  *
  * Bridge contract (webview <-> extension host via `postMessage`):
  *   webview -> host:  { type: 'getState' }
+ *                      { type: 'setMcpConfiguration', mode } / { type: 'setSystemCertificates', enabled }
+ *                      { type: 'setLogLevel', level } (settings parity, PO 4 Dec 2026:
+ *                        every setting is here AND in VS Code Settings; registry/settings-surface.ts)
+ *                      { type: 'openVscodeSettings' } / { type: 'showMcpConfiguration' } / { type: 'chooseScopes' }
  *                      { type: 'setEnv', env: string }
  *                      { type: 'toggleIdeTarget', target: IdeSyncTarget, enabled: boolean }
  *                      { type: 'toggleTool', tool: string, enabled: boolean }
@@ -168,8 +186,14 @@ interface SaferoomSettingsState {
   readonly toolsFetchError?: string;
   readonly scopeSummary: string;
   readonly identityFields: readonly IdentityField[];
-  /** The five sections in display order, each with its resolved open/closed state. */
+  /** The sections in display order, each with its resolved open/closed state. */
   readonly sections: readonly SettingsSectionView[];
+  /** `fortmesa.mcpConfiguration` (Agents). Settings parity, PO 4 Dec 2026. */
+  readonly mcpConfiguration: { readonly mode: string; readonly options: readonly SettingOption[] };
+  /** `fortmesa.systemCertificates` (Advanced): the effective value, and the line that says the OS default. */
+  readonly systemCertificates: { readonly enabled: boolean; readonly note: string };
+  /** `fortmesa.logLevel` (Advanced). */
+  readonly logLevel: { readonly level: string; readonly options: readonly SettingOption[] };
 }
 
 /** The four file-based IDE-sync targets' `detect()` modules — mirrors `sync.ts`'s `FILE_PROJECTORS` (display-only here; never calls `project()`). */
@@ -391,6 +415,12 @@ async function buildState(
       tokenUrl: accessTokenUrl(choice.name),
     })),
     sections,
+    mcpConfiguration: { mode: config.mcpConfiguration, options: MCP_CONFIGURATION_OPTIONS },
+    systemCertificates: {
+      enabled: config.systemCertificates,
+      note: systemCertificatesNote(process.platform, DEFAULT_SYSTEM_CERTIFICATES),
+    },
+    logLevel: { level: config.logLevel, options: LOG_LEVEL_OPTIONS },
   };
 }
 
@@ -404,7 +434,13 @@ type InboundMessage =
   | { readonly type: 'toggleSection'; readonly id: SettingsSectionId; readonly open: boolean }
   | { readonly type: 'setDocumentsMode'; readonly mode: string }
   | { readonly type: 'addServer'; readonly name: string; readonly gateway: string; readonly api?: string }
-  | { readonly type: 'removeServer'; readonly name: string };
+  | { readonly type: 'removeServer'; readonly name: string }
+  | { readonly type: 'setMcpConfiguration'; readonly mode: string }
+  | { readonly type: 'setSystemCertificates'; readonly enabled: boolean }
+  | { readonly type: 'setLogLevel'; readonly level: string }
+  | { readonly type: 'openVscodeSettings' }
+  | { readonly type: 'showMcpConfiguration' }
+  | { readonly type: 'chooseScopes' };
 
 function isInboundMessage(value: unknown): value is InboundMessage {
   return typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
@@ -468,6 +504,8 @@ function renderHtml(webview: vscode.Webview, cspNonce: string): string {
   .status.ok { color: var(--vscode-charts-green, var(--vscode-foreground)); }
   [hidden] { display: none !important; }
   h3.subhead { font-size: 12px; font-weight: 600; margin: 18px 0 6px; }
+  .surface-note { font-size: 12px; color: var(--vscode-descriptionForeground); margin: 12px 0 0; }
+  button.link.inline { font-size: inherit; padding: 0; }
   .mode-switch { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; }
   .mode-switch label { display: flex; align-items: center; gap: 5px; }
   .mode-preamble { font-size: 12px; color: var(--vscode-descriptionForeground); line-height: 1.45; margin: 6px 0 10px; max-width: 640px; }
@@ -492,6 +530,7 @@ function renderHtml(webview: vscode.Webview, cspNonce: string): string {
 </style>
 </head>
 <body>
+  <p class="surface-note">Every setting here is also in <button type="button" class="link inline" id="openVscodeSettings">VS Code Settings</button>.</p>
   <!--
     Sections in the PO's 2026-09-08 order, each a disclosure. The two you
     OPERATE from this panel (Agents, Tools) are first and open; Scope and
@@ -504,6 +543,11 @@ function renderHtml(webview: vscode.Webview, cspNonce: string): string {
   <section data-section="agents">
     <h2><button type="button" class="disclosure" data-toggle="agents" aria-expanded="true" aria-controls="body-agents"><span class="twisty" aria-hidden="true">\u25be</span>Agents</button></h2>
     <div class="section-body" id="body-agents">
+      <h3 class="subhead">MCP configuration</h3>
+      <div class="mode-switch" id="mcpConfiguration" role="radiogroup" aria-label="MCP configuration"></div>
+      <p class="mode-preamble" id="mcpConfigurationPreamble"></p>
+      <p class="mode-preamble" id="mcpManualNote" hidden>Saferoom leaves every client's configuration as it is, so the switches below change nothing until you choose Auto. <button type="button" class="link inline" id="showMcpConfiguration">Show the MCP configuration to copy</button></p>
+      <h3 class="subhead">Clients</h3>
       <div id="agents"></div>
     </div>
   </section>
@@ -598,6 +642,22 @@ function renderHtml(webview: vscode.Webview, cspNonce: string): string {
     <h2><button type="button" class="disclosure" data-toggle="scope" aria-expanded="false" aria-controls="body-scope"><span class="twisty" aria-hidden="true">\u25be</span>Scope</button></h2>
     <div class="section-body" id="body-scope">
       <div id="scopeSummary" class="summary"></div>
+      <div class="row"><button type="button" id="chooseScopes">Choose accessible scopes&hellip;</button></div>
+    </div>
+  </section>
+
+  <section data-section="advanced">
+    <h2><button type="button" class="disclosure" data-toggle="advanced" aria-expanded="false" aria-controls="body-advanced"><span class="twisty" aria-hidden="true">\u25be</span>Advanced</button></h2>
+    <div class="section-body" id="body-advanced">
+      <h3 class="subhead">System certificates</h3>
+      <div class="row">
+        <input type="checkbox" id="systemCertificates" />
+        <label for="systemCertificates">Trust the certificates in the operating system's store</label>
+      </div>
+      <p class="mode-preamble" id="systemCertificatesNote"></p>
+      <h3 class="subhead"><label for="logLevel">Log level</label></h3>
+      <select id="logLevel"></select>
+      <p class="mode-preamble" id="logLevelPreamble"></p>
     </div>
   </section>
 
@@ -827,6 +887,42 @@ function renderHtml(webview: vscode.Webview, cspNonce: string): string {
 
     document.getElementById('scopeSummary').textContent = state.scopeSummary;
 
+    // Settings parity (PO, 4 Dec 2026): the settings VS Code Settings already had.
+    const mcpSwitch = document.getElementById('mcpConfiguration');
+    mcpSwitch.innerHTML = '';
+    for (const option of state.mcpConfiguration.options) {
+      const id = 'mcp-configuration-' + option.id;
+      const label = document.createElement('label');
+      label.setAttribute('for', id);
+      label.title = option.description;
+      label.innerHTML =
+        '<input type="radio" name="mcpConfiguration" id="' + escapeHtml(id) + '" value="' + escapeHtml(option.id) + '"' +
+        (state.mcpConfiguration.mode === option.id ? ' checked' : '') + ' />' +
+        '<span>' + escapeHtml(option.label) + '</span>';
+      label.querySelector('input').addEventListener('change', (e) => {
+        if (e.target.checked) vscode.postMessage({ type: 'setMcpConfiguration', mode: option.id });
+      });
+      mcpSwitch.appendChild(label);
+    }
+    const mcpActive = state.mcpConfiguration.options.find((option) => option.id === state.mcpConfiguration.mode);
+    document.getElementById('mcpConfigurationPreamble').textContent = mcpActive ? mcpActive.description : '';
+    document.getElementById('mcpManualNote').hidden = state.mcpConfiguration.mode !== 'manual';
+
+    document.getElementById('systemCertificates').checked = state.systemCertificates.enabled;
+    document.getElementById('systemCertificatesNote').textContent = state.systemCertificates.note;
+
+    const logLevel = document.getElementById('logLevel');
+    logLevel.innerHTML = '';
+    for (const option of state.logLevel.options) {
+      const opt = document.createElement('option');
+      opt.value = option.id;
+      opt.textContent = option.label;
+      opt.selected = option.id === state.logLevel.level;
+      logLevel.appendChild(opt);
+    }
+    const levelActive = state.logLevel.options.find((option) => option.id === state.logLevel.level);
+    document.getElementById('logLevelPreamble').textContent = levelActive ? levelActive.description : '';
+
     const identityFields = document.getElementById('identityFields');
     identityFields.innerHTML = '';
     for (const field of state.identityFields) {
@@ -903,6 +999,22 @@ function renderHtml(webview: vscode.Webview, cspNonce: string): string {
       token: token,
       apiBase: document.getElementById('apiBaseInput').value,
     });
+  });
+
+  document.getElementById('systemCertificates').addEventListener('change', (e) => {
+    vscode.postMessage({ type: 'setSystemCertificates', enabled: e.target.checked });
+  });
+  document.getElementById('logLevel').addEventListener('change', (e) => {
+    vscode.postMessage({ type: 'setLogLevel', level: e.target.value });
+  });
+  document.getElementById('openVscodeSettings').addEventListener('click', () => {
+    vscode.postMessage({ type: 'openVscodeSettings' });
+  });
+  document.getElementById('showMcpConfiguration').addEventListener('click', () => {
+    vscode.postMessage({ type: 'showMcpConfiguration' });
+  });
+  document.getElementById('chooseScopes').addEventListener('click', () => {
+    vscode.postMessage({ type: 'chooseScopes' });
   });
 
   window.addEventListener('message', (event) => {
@@ -1071,6 +1183,53 @@ async function handleMessage(
       await postFreshState(panel, clientVersion, log);
       return;
     }
+
+    case 'setMcpConfiguration': {
+      // Same store as every other control here (config.json); settings-sync
+      // mirrors it to VS Code Settings, and extension.ts re-syncs the clients
+      // when it goes from Manual to Auto.
+      const option = MCP_CONFIGURATION_OPTIONS.find((candidate) => candidate.id === message.mode);
+      if (option === undefined) return;
+      const config = await loadConfig();
+      if (config.mcpConfiguration === option.id) return;
+      await saveConfig({ ...config, mcpConfiguration: option.id });
+      log.info(`Saferoom Settings: MCP configuration set to ${option.label}`);
+      await postFreshState(panel, clientVersion, log);
+      return;
+    }
+
+    case 'setSystemCertificates': {
+      if (typeof message.enabled !== 'boolean') return;
+      const config = await loadConfig();
+      if (config.systemCertificates === message.enabled) return;
+      await saveConfig({ ...config, systemCertificates: message.enabled });
+      log.info(`Saferoom Settings: system certificates ${message.enabled ? 'on' : 'off'}`);
+      await postFreshState(panel, clientVersion, log);
+      return;
+    }
+
+    case 'setLogLevel': {
+      const option = LOG_LEVEL_OPTIONS.find((candidate) => candidate.id === message.level);
+      if (option === undefined) return;
+      const config = await loadConfig();
+      if (config.logLevel === option.id) return;
+      await saveConfig({ ...config, logLevel: option.id });
+      log.info(`Saferoom Settings: log level set to ${option.label}`);
+      await postFreshState(panel, clientVersion, log);
+      return;
+    }
+
+    case 'openVscodeSettings':
+      await vscode.commands.executeCommand('workbench.action.openSettings', VSCODE_SETTINGS_QUERY);
+      return;
+
+    case 'showMcpConfiguration':
+      await vscode.commands.executeCommand('fortmesa.showMcpConfiguration');
+      return;
+
+    case 'chooseScopes':
+      await vscode.commands.executeCommand('fortmesa.switchScopeExpert');
+      return;
 
     case 'openTokenUi':
       await vscode.env.openExternal(vscode.Uri.parse(accessTokenUrl(message.env)));

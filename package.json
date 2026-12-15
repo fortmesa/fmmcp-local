@@ -1,6 +1,6 @@
 {
   "name": "saferoom",
-  "version": "0.9.164",
+  "version": "0.9.165",
   "description": "Environment, scope, and credential management for the FortMesa MCP proxy — across Claude Code, VS Code, Cursor, Codex, and Antigravity.",
   "displayName": "FortMesa Saferoom",
   "publisher": "fortmesa",
@@ -63,7 +63,7 @@
     "@eslint/js": "^10.0.0",
     "@types/node": "^24.0.0",
     "@types/vscode": "~1.102.0",
-    "@vscode/vsce": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.1",
     "eslint": "^10.12.0",
     "eslint-config-prettier": "^10.0.0",
@@ -77,7 +77,7 @@
     "typescript-eslint": "^8.71.1"
   },
   "resolutions": {
-    "ovsx/@vscode/vsce": "^4.0.0"
+    "ovsx/@vscode/vsce": "^4.1.1"
   },
   "lint-staged": {
     "*.{ts,mts,cts}": [
@@ -173,7 +173,7 @@
           "type": "string",
           "default": "prod",
           "scope": "machine",
-          "description": "The active FortMesa environment. Mirrors config.json's activeEnv; switching this setting re-targets the fortmesa MCP server for every IDE without touching their config files. Machine-scoped so Settings Sync cannot replicate it to another host and re-target a live proxy there -- credentials live in ~/.fmcode and do NOT sync, so a travelling environment produces a host whose selected environment and stored credentials disagree."
+          "markdownDescription": "The active FortMesa environment. Mirrors config.json's activeEnv; switching this setting re-targets the fortmesa MCP server for every IDE without touching their config files. Machine-scoped so Settings Sync cannot replicate it to another host and re-target a live proxy there -- credentials live in ~/.fmcode and do NOT sync, so a travelling environment produces a host whose selected environment and stored credentials disagree. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22dataRegion%22%7D) under Data region."
         },
         "fortmesa.environments": {
           "type": "object",
@@ -204,7 +204,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "Per-environment gateway URL overrides (environment name -> { gateway }). Mirrors config.json's environments map."
+          "markdownDescription": "Per-environment gateway URL overrides (environment name -> { gateway }). Mirrors config.json's environments map. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22dataRegion%22%7D) under Data region."
         },
         "fortmesa.scopeLock.mode": {
           "scope": "machine",
@@ -220,7 +220,7 @@
             "Every scope this account is entitled to is accessible, including scopes granted later. No Saferoom control sets this any more — use Choose Accessible Scopes › Select all, or edit config.json."
           ],
           "default": "unlocked",
-          "description": "How the accessible-scope set is expressed. Mirrors config.json's scopeLock.mode."
+          "markdownDescription": "How the accessible-scope set is expressed. Mirrors config.json's scopeLock.mode. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22scope%22%7D) under Scope."
         },
         "fortmesa.scopeLock.scopes": {
           "scope": "machine",
@@ -229,37 +229,37 @@
             "type": "string"
           },
           "default": [],
-          "description": "The accessible scope names. Exactly one entry when scopeLock.mode is \"single\"; one or more when \"multi\"; ignored when \"unlocked\". Mirrors config.json's scopeLock.scopes."
+          "markdownDescription": "The accessible scope names. Exactly one entry when scopeLock.mode is \"single\"; one or more when \"multi\"; ignored when \"unlocked\". Mirrors config.json's scopeLock.scopes. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22scope%22%7D) under Scope."
         },
         "fortmesa.ideSync.claude": {
           "type": "boolean",
           "default": true,
-          "description": "Keep the fortmesa MCP server registration synced to Claude Code."
+          "markdownDescription": "Keep the fortmesa MCP server registration synced to Claude Code. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22agents%22%7D) under Agents."
         },
         "fortmesa.ideSync.vscode": {
           "type": "boolean",
           "default": true,
-          "description": "Keep the fortmesa MCP server registration synced to VS Code (native vscode.lm API)."
+          "markdownDescription": "Keep the fortmesa MCP server registration synced to VS Code (native vscode.lm API). Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22agents%22%7D) under Agents."
         },
         "fortmesa.ideSync.cursor": {
           "type": "boolean",
           "default": true,
-          "description": "Keep the fortmesa MCP server registration synced to Cursor."
+          "markdownDescription": "Keep the fortmesa MCP server registration synced to Cursor. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22agents%22%7D) under Agents."
         },
         "fortmesa.ideSync.codex": {
           "type": "boolean",
           "default": true,
-          "description": "Keep the fortmesa MCP server registration synced to Codex."
+          "markdownDescription": "Keep the fortmesa MCP server registration synced to Codex. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22agents%22%7D) under Agents."
         },
         "fortmesa.ideSync.antigravity": {
           "type": "boolean",
           "default": true,
-          "description": "Keep the fortmesa MCP server registration synced to Antigravity."
+          "markdownDescription": "Keep the fortmesa MCP server registration synced to Antigravity. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22agents%22%7D) under Agents."
         },
         "fortmesa.ideSync.copilot": {
           "type": "boolean",
           "default": true,
-          "description": "Project the fortmesa MCP server into GitHub Copilot (VS Code user-level mcp.json)."
+          "markdownDescription": "Project the fortmesa MCP server into GitHub Copilot (VS Code user-level mcp.json). Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22agents%22%7D) under Agents."
         },
         "fortmesa.disabledTools": {
           "type": "array",
@@ -267,7 +267,7 @@
             "type": "string"
           },
           "default": [],
-          "description": "MCP tool names hidden from tools/list and rejected on direct call. Global (not per-environment). Mirrors config.json's disabledTools."
+          "markdownDescription": "MCP tool names hidden from tools/list and rejected on direct call. Global (not per-environment). Mirrors config.json's disabledTools. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22tools%22%7D) under Tools."
         },
         "fortmesa.documentsMode": {
           "type": "string",
@@ -280,7 +280,7 @@
             "Network mode: the gateway's URL-based tools are exposed instead -- agents receive signed upload and download links and move the bytes themselves. No workspace file access."
           ],
           "default": "local",
-          "description": "Which implementation of the grc_documents_* tools is exposed to agents. Mirrors config.json's documentsMode."
+          "markdownDescription": "Which implementation of the grc_documents_* tools is exposed to agents. Mirrors config.json's documentsMode. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22tools%22%7D) under Tools."
         },
         "fortmesa.mcpConfiguration": {
           "type": "string",
@@ -294,7 +294,7 @@
           ],
           "default": "auto",
           "scope": "machine",
-          "description": "How MCP client configuration is kept. Auto: Saferoom writes and updates the fortmesa entry in each client it finds. Manual: Saferoom never writes or changes any client's MCP configuration; use \"FortMesa: Show MCP Configuration\" to copy the entry yourself."
+          "markdownDescription": "How MCP client configuration is kept. Auto: Saferoom writes and updates the fortmesa entry in each client it finds. Manual: Saferoom never writes or changes any client's MCP configuration; use \"FortMesa: Show MCP Configuration\" to copy the entry yourself. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22agents%22%7D) under Agents."
         },
         "fortmesa.systemCertificates": {
           "type": [
@@ -303,7 +303,7 @@
           ],
           "default": null,
           "scope": "machine",
-          "description": "Trust the certificates in the operating system's store when connecting to FortMesa. Needed if your network inspects TLS traffic, otherwise sign-in or the MCP server fails with a certificate error. Not set: on for Windows, off elsewhere."
+          "markdownDescription": "Trust the certificates in the operating system's store when connecting to FortMesa. Needed if your network inspects TLS traffic, otherwise sign-in or the MCP server fails with a certificate error. Not set: on for Windows, off elsewhere. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22advanced%22%7D) under Advanced."
         },
         "fortmesa.logLevel": {
           "type": "string",
@@ -314,7 +314,13 @@
             "error"
           ],
           "default": "info",
-          "description": "Log verbosity for the Saferoom extension and the local MCP proxy. Mirrors config.json's logLevel."
+          "enumDescriptions": [
+            "The most detail. Use it when troubleshooting.",
+            "Normal operation.",
+            "Warnings and errors only.",
+            "Errors only."
+          ],
+          "markdownDescription": "Log verbosity for the Saferoom extension and the local MCP proxy. Mirrors config.json's logLevel. Also in [Saferoom Settings](command:fortmesa.openSaferoomSettings?%7B%22section%22%3A%22advanced%22%7D) under Advanced."
         }
       }
     },
