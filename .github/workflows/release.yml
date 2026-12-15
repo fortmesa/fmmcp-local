@@ -32,10 +32,10 @@ name: Release
 # All three artifacts go to the GitHub Release page. The VSIX also goes to
 # Open VSX and to the VS Code Marketplace, each from its own job.
 #
-# Neither publish job uses a stored credential. Open VSX takes this run's
-# GitHub OIDC token through trusted publishing. The Marketplace job trades
-# the same token for a Microsoft Entra token as a managed identity. The
-# global Azure DevOps PATs vsce used before stop working on 2026-12-01.
+# Neither publish job uses a stored credential. Open VSX and the VS Code
+# Marketplace both take this run's GitHub OIDC token through trusted
+# publishing (FMDEV-1165). The global Azure DevOps PATs vsce used before
+# stop working on 2026-12-01.
 
 # PROD IS CP-INITIATED ONLY (PO ruling 2 Dec 2026, FMDEV-1082; design FMDEV-1075).
 # A release starts only when a CP account (mfcp-fortmesa or ds-fortmesa) runs this
@@ -312,20 +312,14 @@ jobs:
       - name: Publish to Open VSX
         run: node "$(ls .yarn/releases/yarn-*.cjs | head -1)" ovsx publish "$VSIX" --trusted-publishing --skip-duplicate
 
-  # VS Code Marketplace, through Microsoft Entra ID. Kept out of `release`
-  # for the same reason as publish-openvsx, and like it, builds nothing.
+  # VS Code Marketplace, through Marketplace trusted publishing (FMDEV-1165).
+  # Kept out of `release` for the same reason as publish-openvsx, and like
+  # it, builds nothing.
   #
-  # In Azure, a user-assigned managed identity holds a federated credential
-  # for the subject
-  #   repo:fortmesa@54282063/fmmcp-local@1357391000:environment:publish
-  # This repo issues immutable OIDC subjects, so the subject carries the org
-  # and repo ids next to their names. The credential checks only the
-  # environment, so the environment's deployment rule is what limits this
-  # job to release tags. AZURE_CLIENT_ID and AZURE_TENANT_ID are variables
-  # on that environment.
-  #
-  # On the Marketplace, the identity is a Contributor on the fortmesa
-  # publisher. Members -> Add takes the id the profile step below prints.
+  # The fortmesa publisher's trusted-publishing policy "fmmcp-local release"
+  # names GitHub Actions, fortmesa/fmmcp-local (owner #54282063, repo
+  # #1357391000), release.yml and the publish environment. The environment's
+  # deployment rule is what limits this job to release tags.
   publish-marketplace:
     name: Publish to VS Code Marketplace
     needs: release
@@ -333,7 +327,7 @@ jobs:
     environment: publish
     permissions:
       contents: read
-      id-token: write # az login trades this run's OIDC token for an Entra token
+      id-token: write # vsce trades this run's OIDC token for a Marketplace publish token
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -367,36 +361,11 @@ jobs:
           echo "VSIX=$VSIX" >> "$GITHUB_ENV"
           ls -la "$VSIX"
 
-      # azure/login is not on this org's Action allowlist, so this step does
-      # the token exchange itself with the Azure CLI that ubuntu-slim ships.
-      # vsce cannot read a GitHub OIDC token. Its --azure-credential falls
-      # through to the Azure CLI login made here.
-      - name: Sign in to Azure as the publisher identity
-        env:
-          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-        run: |
-          set -euo pipefail
-          : "${AZURE_CLIENT_ID:?AZURE_CLIENT_ID is not set on the publish environment}"
-          : "${AZURE_TENANT_ID:?AZURE_TENANT_ID is not set on the publish environment}"
-          TOKEN=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)
-          if [ -z "$TOKEN" ] || [ "$TOKEN" = null ]; then
-            echo "FATAL - GitHub returned no OIDC token"
-            exit 1
-          fi
-          az login --service-principal -u "$AZURE_CLIENT_ID" -t "$AZURE_TENANT_ID" \
-            --federated-token "$TOKEN" --allow-no-subscriptions > /dev/null
-
-      # The Marketplace knows this identity only by its Azure DevOps profile
-      # id. Members -> Add on the publisher accepts nothing else, not the
-      # client, object or resource id. This call creates the profile the
-      # first time it runs, so the first release prints the id and then fails
-      # to publish. Add the id under Members and re-run the failed job.
-      - name: Print the identity's Marketplace profile id
-        run: az rest -u https://app.vssps.visualstudio.com/_apis/profile/profiles/me --resource 499b84ac-1321-427f-aa17-267ca6975798 --query id -o tsv
-
+      # --oidc makes vsce request this run's OIDC token (audience
+      # marketplace.visualstudio.com) and trade it at the Marketplace for a
+      # publish token under the policy above. Needs vsce 4.1.0 or later.
+      # With --oidc, vsce ignores VSCE_PAT; only an explicit --pat is refused.
       # --skip-duplicate so re-running a failed release does not die on a
       # version the Marketplace already accepted.
       - name: Publish to the VS Code Marketplace
-        run: node "$(ls .yarn/releases/yarn-*.cjs | head -1)" vsce publish --packagePath "$VSIX" --azure-credential --skip-duplicate
+        run: node "$(ls .yarn/releases/yarn-*.cjs | head -1)" vsce publish --packagePath "$VSIX" --oidc --skip-duplicate
