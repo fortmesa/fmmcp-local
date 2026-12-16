@@ -1,3 +1,46 @@
+## [2026-12-15] Release: FMDEV-1347-scrub-record
+
+- User: Matthew Fisch + Claude Code (FMDEV-1347)
+- Commit: (this commit)
+- Risk (R³): Low. Additive result field and description text on `upload` and `download`; no input change. Before
+  the fmweb-be release that writes the record, the field is simply absent. Merge order: fmweb-be first; this one is
+  independent of the gateway's 0.12.0, which serves the relayed methods.
+
+### What's New
+
+- Uploading or downloading a document now says whether FortMesa changed the file at upload: "modified" (scripts or
+  other active content were removed; the result lists the kinds removed and a fingerprint of the file as sent),
+  "unchanged", or "off" (stored without scrubbing). Files uploaded before this was recorded say nothing: unknown.
+- A file the scrubber refuses (encrypted, or active content it could not remove) now fails with the server's reason
+  plus a clear next step: it was refused for security, nothing was stored, don't retry it unchanged, and turning
+  scrubbing off is the user's call, plus the reason, format and kinds of content the server names. Works with both the
+  current and the renamed ("Scrub file uploads") server hint.
+
+### Internal
+
+- `src/local-mcp/tools/scrub.ts`: the record's projector (declared fields only, kinds outside `CATEGORY/DETAIL`
+  become `OTHER/OTHER`, an unreadable record is dropped) and the shared description sentence, word for word the
+  gateway's.
+- `documents.ts`: `upload` adds `scrub` from the API response; `download` adds the fetched version's record from the
+  detail it already reads, falling back to the `X-FortMesa-Scrub` header. The upload description now says `fileSize`
+  is the size sent, and `upload_status`'s documented shape gains `supersededBy` (it was missing) and `scrub`.
+- `test/local-mcp/documents-scrub.test.mjs`: 10 specs, 6 seen red, including the injection control (text planted in
+  finding fields and beside the record never reaches the result). Full run: 900 tests, 899 pass, 0 fail.
+- Refusals (after-cut b, PO 15 Dec): `src/shared/tool-helpers.ts` `isScrubRefusal` (422 whose message carries the
+  old "PDF Scrubbing can be disabled" or the new "Scrub file uploads" hint) and `SCRUB_REFUSAL_HINT`, first in
+  `remediationHint`; `scrub.ts` `SCRUB_REFUSAL_PROSE` in the write tool's description, which also says what
+  `finished` true with `complete` false means on `upload_status`. 4 more specs, 3 seen red. Full run: 904 tests,
+  903 pass, 1 skipped, 0 fail; lint clean.
+- Refusal contract (fmweb-be 1.19.96, as proposed; final on FMDEV-1347): a 422 with `code: 'scrub_refused'` and
+  `details { reason, format?, kinds? }` is matched on the code first, the hint text second, and the details are
+  relayed as one "Refusal: ..." sentence: a reason from the known four, a short upper-case format, kinds as
+  `CATEGORY/DETAIL` (else `OTHER/OTHER`, at most 20); anything else is dropped. 3 more specs, seen red, including the
+  injection control. Full run: 907 tests, 906 pass, 1 skipped, 0 fail.
+- Final contract (fmweb-be 1.19.96 at 74337ff7d, FMDEV-1347 c30828): format is `^[A-Z0-9]{1,8}$` and kinds are at
+  most 10 (were 10 and 20 here); a spec drives the LB4-nested `{ error: { message, code, details } }` body BE sends,
+  seen red on the caps. Full run: 908 tests, 907 pass, 1 skipped, 0 fail.
+- `docs/DOCUMENTS-ARCHITECTURE.md`: the scrub record paragraph, and refusals.
+
 ## [2026-12-14] Release: fmdev-1165-marketplace-oidc
 
 - User: Danny Swett + Claude Code (FMDEV-1165)

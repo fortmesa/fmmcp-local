@@ -7,6 +7,7 @@ import { buildUploadBody } from '../../shared/compress-upload.js';
 import { toolResult, toolError, getErrorMessage, requireParam, remediationHint } from '../../shared/tool-helpers.js';
 import type { ToolHandlerResult } from './registry.js';
 import type { ScopeLock } from '../../shared/scope-lock.js';
+import { SCRUB_PROSE, SCRUB_REFUSAL_PROSE, projectScrub, scrubForVersion, scrubStateFromHeader } from './scrub.js';
 
 // FORKLIFT-LANDED: relocated from fmmcp-gw src/tools/documents.ts (path-based file I/O
 // belongs on the user's machine; the HTTP gateway excludes these tools — gw D016).
@@ -94,6 +95,10 @@ export function registerDocumentTools(server: ToolRegistrar, getLock: () => Scop
         'document. Only "get" returns them, under "fileVersions", newest first; "list" omits them. Pass a ' +
         'version\'s "_id" as versionId to "download" or "download_url" to fetch that specific version. ' +
         '"length" on a version is the size of the file as uploaded, not the stored byte count.' +
+        '\n\n' +
+        SCRUB_PROSE +
+        ' Each version carries it under "metadata.scrub" in "get"; "download" and "download_url" carry it as ' +
+        '"scrub" for the version they fetched, when one is recorded.' +
         '\n\nPREFER "download", which writes the file to filePath. "download_url" returns a URL instead, ' +
         'and exists so this tool matches the hosted gateway. That URL is served by the FortMesa MCP gateway ' +
         'files proxy (https://mcp.fortmesa.com/files/…), signed for 60 minutes, and GET-able with your normal ' +
@@ -102,7 +107,8 @@ export function registerDocumentTools(server: ToolRegistrar, getLock: () => Scop
         'methods — do not branch on either; readiness is indicated by preSignedUrl/gridfsFileName being non-empty. ' +
         'list: [{ "id": "...", "title": "...", "documentType": "...", "documentFormat": "...", "createdAt": "..." }] ' +
         'get: { "id": "...", "title": "...", "documentType": "...", "preSignedUrl": "...", "gridfsFileName": "..." } ' +
-        'download: { "success": true, "message": "Downloaded to /path", "bytes": 12345, "source": "gridfs" } ' +
+        'download: { "success": true, "message": "Downloaded to /path", "bytes": 12345, "source": "gridfs", ' +
+        '"scrub": { ... } when recorded } ' +
         'generate: { "id": "...", "documentType": "securityPlanDoc", "documentFormat": "pdf", "preSignedUrl": "..." } ' +
         '\n\nCAVEATS — read before relying on this surface. ' +
         '(1) "list" returns system report TEMPLATES as well as real documents; templates are not stored records ' +
@@ -268,11 +274,16 @@ export function registerDocumentTools(server: ToolRegistrar, getLock: () => Scop
         }
 
         await writeFile(filePath, buffer);
+        // FMDEV-1347: the version's scrub record, from the detail already fetched (the full record), else the
+        // backend's X-FortMesa-Scrub header on this response (state only). Neither: unknown, no key.
+        const scrub =
+          scrubForVersion(details, versionId) ?? scrubStateFromHeader(response.headers.get('x-fortmesa-scrub'));
         return toolResult({
           success: true,
           message: `Downloaded to ${filePath}`,
           bytes: buffer.length,
           source: 'gridfs',
+          ...(scrub === undefined ? {} : { scrub }),
         });
       } catch (error: unknown) {
         return toolError(`Document ${method} failed: ${getErrorMessage(error)}${remediationHint(error)}`);
@@ -305,15 +316,24 @@ export function registerDocumentTools(server: ToolRegistrar, getLock: () => Scop
         '\n\nReturns JSON. ' +
         'upload: { "id": "...", "title": "filename.pdf", "fileSize": 12345, "createdAt": "...", "versionCount": 2 } ' +
         'where "title" is the stored document name, "fileSize" is the size in bytes of the local file that ' +
-        'was sent, and "versionCount" is the number of stored file versions after this upload. The server ' +
+        'was sent (when "scrub.state" is "modified" the stored file differs from it), and "versionCount" is ' +
+        'the number of stored file versions after this upload; "scrub" is present when the server recorded ' +
+        'one. The server ' +
         'writes the version asynchronously (~100 ms), so this tool polls briefly (up to 2 s) for it; on the ' +
         'rare occasion the write has not landed in time "versionCount" is 0 — that does NOT mean the upload ' +
         'failed, call grc_documents_read list to confirm. ' +
         'upload_url: { "documentId": "...", "uploadUrl": "https://...", "method": "PUT", "expiresAt": "..." } ' +
-        'upload_status: { "documentId": "...", "status": "...", "finished": bool, "complete": bool } ' +
+        'upload_status: { "documentId": "...", "status": "...", "finished": bool, "complete": bool, ' +
+        '"supersededBy": "... only when a revision merge redirected the poll", "scrub": { ... } once complete; ' +
+        '"finished" true with "complete" false means the upload was refused and nothing was stored, and "status" ' +
+        'says why } ' +
         'update: true (the API returns a bare boolean, not an object)' +
         '\n\nUPDATE takes title and/or description directly; pass at least one. Any other field is set at ' +
-        'creation and cannot be changed.',
+        'creation and cannot be changed.' +
+        '\n\n' +
+        SCRUB_PROSE +
+        '\n\n' +
+        SCRUB_REFUSAL_PROSE,
       ...writeTool('Manage Documents'),
       inputSchema: {
         method: z.enum(['upload', 'upload_url', 'upload_status', 'update']).describe('Operation to perform'),
@@ -448,6 +468,7 @@ export function registerDocumentTools(server: ToolRegistrar, getLock: () => Scop
         }
 
         const id = uploaded.id;
+        const scrubRecord = projectScrub(uploaded.scrub);
         return toolResult({
           id,
           // BE returns `docName`; list/get already rename it to `title` at this boundary.
@@ -457,6 +478,8 @@ export function registerDocumentTools(server: ToolRegistrar, getLock: () => Scop
           fileSize: fileBuffer.length,
           createdAt: uploaded.createdAt,
           versionCount: await countVersions(scopeId, id, uploaded.fileVersions),
+          // FMDEV-1347: whether the server changed the file at upload; absent = unknown (older backend).
+          ...(scrubRecord === undefined ? {} : { scrub: scrubRecord }),
         });
       } catch (error: unknown) {
         return toolError(`Document ${method} failed: ${getErrorMessage(error)}${remediationHint(error)}`);

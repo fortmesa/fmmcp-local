@@ -36,7 +36,51 @@ export function apiErrorDetails(error: unknown): unknown {
  * code names itself rather than falling through to an empty string that reads
  * as "benign/retryable" when it may not be.
  */
+/**
+ * FMDEV-1347 (after-cut b): the BE refuses an upload its scrubber cannot make safe with a 422 whose message ends in
+ * the settings hint, "PDF Scrubbing can be disabled in Documents settings." until the rename to the FE's "Scrub file
+ * uploads" label lands. Both forms are recognised so this does not depend on which repo merges first.
+ */
+const SCRUB_REFUSAL = /PDF Scrubbing can be disabled|Scrub file uploads/i;
+
+/** Whether a failed call was the upload scrubber refusing the file: BE's `scrub_refused` code, else the hint text. */
+export function isScrubRefusal(error: unknown): boolean {
+  if (apiErrorCode(error) === 'scrub_refused') return true;
+  return apiErrorStatus(error) === 422 && error instanceof Error && SCRUB_REFUSAL.test(error.message);
+}
+
+const SCRUB_REFUSAL_REASONS = ['encrypted', 'unsupported_type', 'unreadable', 'unsafe'];
+const REFUSAL_FORMAT = /^[A-Z0-9]{1,8}$/;
+const REFUSAL_KIND = /^[A-Z0-9_]+\/[A-Z0-9_]+$/;
+
+/**
+ * The structured part of a `scrub_refused` error (BE contract: details { reason, format?, kinds? }), as one sentence.
+ * Same rule as the scrub record: only values that fit their shape are relayed (a reason from the known set, a short
+ * upper-case format, kinds as CATEGORY/DETAIL with anything else as OTHER/OTHER, at most 10), so text a crafted file
+ * gets into the details never reaches the agent.
+ */
+function scrubRefusalDetails(error: unknown): string {
+  if (apiErrorCode(error) !== 'scrub_refused') return '';
+  const details = apiErrorDetails(error);
+  if (typeof details !== 'object' || details === null) return '';
+  const { reason, format, kinds } = details as { reason?: unknown; format?: unknown; kinds?: unknown };
+  const parts: string[] = [];
+  if (typeof reason === 'string' && SCRUB_REFUSAL_REASONS.includes(reason)) parts.push(`reason "${reason}"`);
+  if (typeof format === 'string' && REFUSAL_FORMAT.test(format)) parts.push(`format "${format}"`);
+  if (Array.isArray(kinds) && kinds.length > 0) {
+    const named = kinds.slice(0, 10).map((k) => (typeof k === 'string' && REFUSAL_KIND.test(k) ? k : 'OTHER/OTHER'));
+    parts.push(`kinds ${named.join(', ')}`);
+  }
+  return parts.length === 0 ? '' : ` Refusal: ${parts.join(', ')}.`;
+}
+
+export const SCRUB_REFUSAL_HINT =
+  " FortMesa's upload scrubber refused this file for security, so nothing was stored; the message above says why. " +
+  'Do not retry the same file unchanged. Tell the user. Whether to turn off "Scrub file uploads" in the scope\'s ' +
+  "Documents settings is the user's decision, not an agent's.";
+
 export function remediationHint(error: unknown): string {
+  if (isScrubRefusal(error)) return scrubRefusalDetails(error) + SCRUB_REFUSAL_HINT;
   const code = apiErrorCode(error);
   if (code === 'agent_excluded') {
     return (
